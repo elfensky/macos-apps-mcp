@@ -10,9 +10,11 @@ cause without a log search. Two entry points, both local and in CI:
     uv run python scripts/ci_failure_summary.py --ruff-format
 
 The report entry point writes the summary and always exits 0: a summary must never
-decide the outcome of the check that wrote it. The `--ruff-format` entry point runs the
-format check itself, writes the file as an annotation, and keeps ruff's exit code. CI
-writes `-o junit_family=xunit1`, the family that carries `file` and `line`.
+decide the outcome of the check that wrote it. A report that was never written says so,
+because pytest can stop in a conftest before it reports. The `--ruff-format` entry point
+runs the format check itself, keeps ruff's output, writes the file as an annotation, and
+returns ruff's exit code. CI writes `-o junit_family=xunit1`, the family that carries
+`file` and `line`.
 """
 
 from __future__ import annotations
@@ -57,22 +59,35 @@ def first_failure(report: Path) -> tuple[str, str, str] | None:
     return None
 
 
+def _changed_files(diff: str) -> list[str]:
+    """The files of a unified diff: each `---` header paired with its `+++`."""
+    lines = diff.splitlines()
+    return [
+        line[4:].strip()
+        for line, after in zip(lines, lines[1:], strict=False)
+        if line.startswith("--- ") and after.startswith("+++ ")
+    ]
+
+
 def ruff_format() -> int:
-    """Run the format check, annotate its first file, and keep ruff's exit code."""
+    """Run the format check, keep its output, annotate its first file, keep its exit."""
     proc = subprocess.run(
         ["ruff", "format", "--check", "--diff", "."],
         capture_output=True,
         text=True,
         check=False,
     )
+    sys.stdout.write(proc.stdout)
+    sys.stderr.write(proc.stderr)
     if proc.returncode == 0:
         return 0
-    files = [ln[4:].strip() for ln in proc.stdout.splitlines() if ln.startswith("--- ")]
-    first = files[0] if files else "(not named by ruff)"
-    print(f"::error file={first},line=1::ruff would reformat {len(files)} file(s)")
-    print("## Failed check: `ruff format --check`\n")
-    print(f"- file: `{first}`")
-    print("- first error: this file is not formatted")
+    files = _changed_files(proc.stdout)
+    if not files:
+        detail = proc.stderr.strip() or proc.stdout.strip() or "no output"
+        first = detail.splitlines()[0]
+        print(f"::error::ruff format exited {proc.returncode}: {first}")
+        return proc.returncode
+    print(f"::error file={files[0]},line=1::ruff would reformat {len(files)} file(s)")
     return proc.returncode
 
 
@@ -90,6 +105,9 @@ def main(argv: list[str]) -> int:
     if args.report is None:
         parser.error("give a JUnit report, or --ruff-format")
     if not args.report.is_file():
+        print("## Failed check: `pytest`\n")
+        print(f"- report: `{args.report}` was not written")
+        print("- cause: pytest stopped before it could report, as in a conftest import")
         return 0
     try:
         found = first_failure(args.report)
