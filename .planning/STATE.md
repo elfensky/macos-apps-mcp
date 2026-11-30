@@ -6,7 +6,7 @@ current_phase_name: "Bug fixes — Notes write safety and system folders in any 
 status: executing
 stopped_at: "Phase 05.12: 7 of 11 plans are done (01 in reduced form, 02 to 06 and 11). Phase 05.6: plan 06 is done in reduced form. Owner decisions of 2026-11-21: the two sittings are reduced to unattended probes (M6, M9, Notes probe 1, Drafts probe 6); clipboard and activation timing count as fine until a bug report; issue 610 leaves Phase 05.12 and stays open; device runs go unattended on scratch data, and a real send goes only between the owner's own addresses. The facts are on develop (PR 642). Next, no owner needed: plan 05.12-07 planned again (issues 607, 609 and 632, default bounds, unit tests); the code plans for issues 500 and 521 from the 05.6-06 verdicts. Then the private lane (plan 08), the acceptance run on a signed build (plan 09) and the release (plan 10). Issues 611, 568, 585, 581 and 626 stay open until that acceptance. Open for the owner: the CodeQL default setup (PR 617 is closed; the default setup is still configured), the three UI-review items of the Health page, the page-key rotation (T-05.2-22), the Dependabot PRs 644 and 648. The installed app is release 0.16.1; develop is ahead of it."
 last_updated: "2026-11-30T21:41:42.000Z"
-state_head: 5b27a8e
+state_head: 5b27a8e5330aa98ed610ac217eb30229ce7e49e6
 progress:
   total_phases: 21
   completed_phases: 11
@@ -268,6 +268,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-20
+Last session: 2026-11-21
 Stopped at: Phase 05.12: 7 of 11 plans are done (01 in reduced form, 02 to 06 and 11). Phase 05.6: plan 06 is done in reduced form. Owner decisions of 2026-11-21: the two sittings are reduced to unattended probes (M6, M9, Notes probe 1, Drafts probe 6); clipboard and activation timing count as fine until a bug report; issue 610 leaves Phase 05.12 and stays open; device runs go unattended on scratch data, and a real send goes only between the owner's own addresses. The facts are on develop (PR 642). Next, no owner needed: plan 05.12-07 planned again (issues 607, 609 and 632, default bounds, unit tests); the code plans for issues 500 and 521 from the 05.6-06 verdicts. Then the private lane (plan 08), the acceptance run on a signed build (plan 09) and the release (plan 10). Issues 611, 568, 585, 581 and 626 stay open until that acceptance. Open for the owner: the CodeQL default setup (PR 617 is closed; the default setup is still configured), the three UI-review items of the Health page, the page-key rotation (T-05.2-22), the Dependabot PRs 644 and 648. The installed app is release 0.16.1; develop is ahead of it.
-Resume file: .planning/phases/05.2-bug-fixes-automation-grants-unreadable-on-macos-27-455/05.2-UAT.md
+Resume file: .planning/phases/05.12-bug-fixes-the-app-after-an-upgrade-568-and-two-private-advis/05.12-07-PLAN.md
