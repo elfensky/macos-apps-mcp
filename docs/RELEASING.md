@@ -60,7 +60,7 @@ uv run ruff check . && uv run ruff format --check .
 **3. Merge to main and tag.** The release cut is a PR `develop` → `main`, merged with a merge
 commit: the merge commit *is* the release marker, and the tag points at it. The `main` ruleset
 allows only that merge method — a rebase-merge would rewrite the SHAs and fork `main` from
-`develop`. Delete no branch by hand here: the head branch is `develop`, and GitHub deletes the merged branch.
+`develop`. Delete no branch by hand here: the head branch is `develop`, the default branch, and it stays.
 
 ```sh
 gh pr create --base main --head develop --title "Release vX.Y.Z — <milestone name>" --body ""
