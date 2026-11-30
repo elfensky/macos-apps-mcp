@@ -10,6 +10,8 @@ build/
 .DS_Store
 # a real .env is a machine's values; .env.example is the committed reference
 .env
+# JUnit reports that scripts/ci_failure_summary.py reads (CI writes them here)
+reports/
 .claude/
 .claude-octopus/
 .desloppify
