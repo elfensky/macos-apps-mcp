@@ -2,9 +2,10 @@
 
 ci-and-releases § Measure CI before changing it asks for the failed check, the file and
 the first error to reach `$GITHUB_STEP_SUMMARY` or an annotation, so a red run names its
-cause without a log search. Reproduce it locally:
+cause without a log search. CI writes `-o junit_family=xunit1`, because that family
+carries the `file` and `line` attributes. Reproduce it locally:
 
-    uv run pytest --junitxml=reports/ci.xml
+    uv run pytest -o junit_family=xunit1 --junitxml=reports/ci.xml
     uv run python scripts/ci_failure_summary.py reports/ci.xml
 
 Prints nothing and exits 0 when the report is absent or holds no failure: the summary
@@ -22,6 +23,19 @@ _BAD = ("failure", "error")
 _ERROR_CAP = 500
 
 
+def _first_error(node: ET.Element, kind: str) -> str:
+    """The message, or the raised line when a collection error's message is generic."""
+    message = (node.get("message") or "").strip()
+    lines = (node.text or "").strip().splitlines()
+    raised = [ln.strip() for ln in lines if ln.strip().startswith("E ")]
+    if raised:
+        return raised[0][2:].strip()
+    if message and message != "collection failure":
+        return message
+    first = [ln.strip() for ln in lines if ln.strip()]
+    return first[0] if first else (message or kind)
+
+
 def first_failure(report: Path) -> tuple[str, str, str] | None:
     """`(check, file:line, first error)` of the first failing or erroring case."""
     root = ET.parse(report).getroot()
@@ -30,15 +44,11 @@ def first_failure(report: Path) -> tuple[str, str, str] | None:
             node = case.find(kind)
             if node is None:
                 continue
-            file = case.get("file")
-            if not file:
-                # pytest's xunit2 output carries no file attribute; the dotted
-                # classname is the module path.
-                file = case.get("classname", "").replace(".", "/") + ".py"
-            where = f"{file}:{case.get('line')}" if case.get("line") else file
+            where = case.get("file") or case.get("classname", "")
+            if case.get("line"):
+                where = f"{where}:{case.get('line')}"
             check = f"{case.get('classname', '')}::{case.get('name', '')}".lstrip(":")
-            lines = (node.get("message") or node.text or kind).strip().splitlines()
-            return check, where, lines[0].strip() if lines else kind
+            return check, where, _first_error(node, kind)
     return None
 
 
