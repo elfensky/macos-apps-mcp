@@ -4,16 +4,16 @@ milestone: v0.11.0
 current_phase: "05.6"
 current_phase_name: "Bug fixes — Notes write safety and system folders in any language (#500, #501, #497, #471, #521, #540, #556)"
 status: executing
-stopped_at: "Phase 05.12: 7 of 11 plans are done (01 in reduced form, 02 to 06 and 11). Phase 05.6: plan 06 is done in reduced form. Owner decisions of 2026-11-21: the two sittings are reduced to unattended probes (M6, M9, Notes probe 1, Drafts probe 6); clipboard and activation timing count as fine until a bug report; issue 610 leaves Phase 05.12 and stays open; device runs go unattended on scratch data, and a real send goes only between the owner's own addresses. The facts are on develop (PR 642). Next, no owner needed: plan 05.12-07 planned again (issues 607, 609 and 632, default bounds, unit tests); the code plans for issues 500 and 521 from the 05.6-06 verdicts. Then the private lane (plan 08), the acceptance run on a signed build (plan 09) and the release (plan 10). Issues 611, 568, 585, 581 and 626 stay open until that acceptance. Open for the owner: the CodeQL default setup (draft PR 617), the three UI-review items of the Health page, the page-key rotation (T-05.2-22), the Dependabot PR 615. The installed app is release 0.16.1; develop is ahead of it."
-last_updated: "2026-11-21T11:30:00.000Z"
-state_head: d6abba5465c6ff0bdb93c00cee7cfd00595c3427
+stopped_at: "Phase 05.12: 7 of 11 plans are done (01 in reduced form, 02 to 06 and 11). Phase 05.6: plan 06 is done in reduced form. Owner decisions of 2026-11-21: the two sittings are reduced to unattended probes (M6, M9, Notes probe 1, Drafts probe 6); clipboard and activation timing count as fine until a bug report; issue 610 leaves Phase 05.12 and stays open; device runs go unattended on scratch data, and a real send goes only between the owner's own addresses. The facts are on develop (PR 642). Next, no owner needed: plan 05.12-07 planned again (issues 607, 609 and 632, default bounds, unit tests); the code plans for issues 500 and 521 from the 05.6-06 verdicts. Then the private lane (plan 08), the acceptance run on a signed build (plan 09) and the release (plan 10). Issues 611, 568, 585, 581 and 626 stay open until that acceptance. Open for the owner: the CodeQL default setup (PR 617 is closed; the default setup is still configured), the three UI-review items of the Health page, the page-key rotation (T-05.2-22), the Dependabot PRs 644 and 648. The installed app is release 0.16.1; develop is ahead of it."
+last_updated: "2026-11-30T21:41:42.000Z"
+state_head: 5b27a8e
 progress:
   total_phases: 21
   completed_phases: 11
   total_plans: 111
   completed_plans: 107
-last_activity: 2026-11-21
-last_activity_desc: "Plans 05.12-01 and 05.6-06 ran unattended in reduced form (owner decision); facts in PR 642; 7 of 11 plans done in Phase 05.12."
+last_activity: 2026-11-24
+last_activity_desc: "PR 646 dropped the manual branch delete from the merge text. The plan state is unchanged since 2026-11-21: plans 05.12-01 and 05.6-06 ran unattended in reduced form (owner decision); facts in PR 642; 7 of 11 plans done in Phase 05.12."
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: [PROJECT.md](PROJECT.md) (updated 2026-11-04)
 ## Current Position
 
 Phase: 05.6 — probe-independent bug fixes.
-Plans: 05.6-01/02/03/04 are merged after review and green CI. Phase 05.4 is complete (2026-11-06).
+Plans: 05.6-01/02/03/04 are merged after review and green CI. Plan 05 is implemented and awaits device acceptance; plan 06 (the owner probe sitting) ran unattended in reduced form on 2026-11-21. Phase 05.4 is complete (2026-11-06).
 Status: Discovery-error follow-up #561 is merged. Garage cutover and publication are complete. Trash-safety PR #559 is merged (2026-11-06). The 2026-11-06 review fixes (#572 to #581) are merged in PR #584 (Phase 05.12); #572 and #581 stay open for their remaining parts. Read-only inventories on both physical Macs found no ambiguity; localized write acceptance remains pending. Notes and draft changes need device probes.
 Phase 05.2 is complete (2026-11-19, verification passed). 20 of 20 plans executed. The 05.2-20 sitting (build 13417ee, 2026-11-19) passed: `drafts_copy` `none` on the original that ends with an inline image, Drafts clean at +2 and +15 min; #348, #516 and #589 are closed. G-05.2-5 and G-05.2-6 are closed by the owner's answers, without device evidence (05.2-20-SUMMARY.md). The window-check refusal seen at the sitting is #607.
 Migration verification: 3097 tests passed on Python 3.14; 105 integration tests deselected; lint and formatting passed.
@@ -37,14 +37,14 @@ Discovery follow-up: 3475 default tests passed; independent review repeated 64 f
 The November 1 incident did not occur on MCP 2. The clipboard observation of #543 is #589 (FIX-26) in Phase 05.2.
 [Installed evidence](overnight/2026-11-04-installed-acceptance.md) separates each completed check from remaining acceptance.
 
-Progress: 99 of 99 plan files have completion summaries. The roadmap records eleven phase closures.
+Progress: 107 of 111 plan files have completion summaries. The roadmap records eleven phase closures.
 Their verification fingerprints are stale against current source. These counts do not establish current-build acceptance.
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 72
+- Total plans completed: 107 (the per-phase table below stops at Phase 05.1)
 - Average duration: —
 - Total execution time: 0 hours
 
@@ -269,5 +269,5 @@ Items acknowledged and deferred at milestone close, most recent first:
 ## Session Continuity
 
 Last session: 2026-11-20
-Stopped at: Phase 05.12: 7 of 11 plans are done (01 in reduced form, 02 to 06 and 11). Phase 05.6: plan 06 is done in reduced form. Owner decisions of 2026-11-21: the two sittings are reduced to unattended probes (M6, M9, Notes probe 1, Drafts probe 6); clipboard and activation timing count as fine until a bug report; issue 610 leaves Phase 05.12 and stays open; device runs go unattended on scratch data, and a real send goes only between the owner's own addresses. The facts are on develop (PR 642). Next, no owner needed: plan 05.12-07 planned again (issues 607, 609 and 632, default bounds, unit tests); the code plans for issues 500 and 521 from the 05.6-06 verdicts. Then the private lane (plan 08), the acceptance run on a signed build (plan 09) and the release (plan 10). Issues 611, 568, 585, 581 and 626 stay open until that acceptance. Open for the owner: the CodeQL default setup (draft PR 617), the three UI-review items of the Health page, the page-key rotation (T-05.2-22), the Dependabot PR 615. The installed app is release 0.16.1; develop is ahead of it.
+Stopped at: Phase 05.12: 7 of 11 plans are done (01 in reduced form, 02 to 06 and 11). Phase 05.6: plan 06 is done in reduced form. Owner decisions of 2026-11-21: the two sittings are reduced to unattended probes (M6, M9, Notes probe 1, Drafts probe 6); clipboard and activation timing count as fine until a bug report; issue 610 leaves Phase 05.12 and stays open; device runs go unattended on scratch data, and a real send goes only between the owner's own addresses. The facts are on develop (PR 642). Next, no owner needed: plan 05.12-07 planned again (issues 607, 609 and 632, default bounds, unit tests); the code plans for issues 500 and 521 from the 05.6-06 verdicts. Then the private lane (plan 08), the acceptance run on a signed build (plan 09) and the release (plan 10). Issues 611, 568, 585, 581 and 626 stay open until that acceptance. Open for the owner: the CodeQL default setup (PR 617 is closed; the default setup is still configured), the three UI-review items of the Health page, the page-key rotation (T-05.2-22), the Dependabot PRs 644 and 648. The installed app is release 0.16.1; develop is ahead of it.
 Resume file: .planning/phases/05.2-bug-fixes-automation-grants-unreadable-on-macos-27-455/05.2-UAT.md
