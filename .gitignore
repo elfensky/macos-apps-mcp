@@ -8,6 +8,8 @@ dist/
 build/
 *.egg-info/
 .DS_Store
+# a real .env is a machine's values; .env.example is the committed reference
+.env
 .claude/
 .claude-octopus/
 .desloppify
