@@ -8,12 +8,15 @@ updates:
     groups:
       uv:
         patterns: ["*"]
+        update-types: ["minor", "patch"]   # a major arrives as its own PR (#641, #639)
       uv-security:
         applies-to: security-updates     # without this, security PRs stay one per package
         patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule: { interval: "weekly" }
     groups:
       actions:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
