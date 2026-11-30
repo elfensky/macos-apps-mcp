@@ -33,13 +33,15 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check --output-format=github .
       - run: uv run python scripts/ci_failure_summary.py --ruff-format
-      - run: uv run pytest -o junit_family=xunit1 --junitxml=reports/ci.xml
+      - id: pytest
+        run: uv run pytest -o junit_family=xunit1 --junitxml=reports/ci.xml
       - name: Failed check, file and first error in the summary
-        if: failure()
+        if: failure() && steps.pytest.outcome == 'failure'
         run: uv run python scripts/ci_failure_summary.py reports/ci.xml >> "$GITHUB_STEP_SUMMARY"
-      - run: MACOS_APPS_READ_ONLY=1 uv run pytest -o junit_family=xunit1 --junitxml=reports/ci-readonly.xml
+      - id: pytest_readonly
+        run: MACOS_APPS_READ_ONLY=1 uv run pytest -o junit_family=xunit1 --junitxml=reports/ci-readonly.xml
       - name: Failed check, file and first error in the summary (read-only pass)
-        if: failure()
+        if: failure() && steps.pytest_readonly.outcome == 'failure'
         run: uv run python scripts/ci_failure_summary.py reports/ci-readonly.xml >> "$GITHUB_STEP_SUMMARY"
 
   linux-tools-list:
