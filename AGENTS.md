@@ -3,7 +3,7 @@
 One consolidated MCP server for native macOS apps, worked on by Andrei, shipped as a signed `.app` daemon, on PyPI and
 in the MCP Registry.
 
-Shared standards: the developer handbook, `~/vault/knowledge/developer/developer.md` (layout 1.0.0).
+Shared standards: the developer handbook, `~/vault/knowledge/developer/developer.md` (layout 1.2.0).
 This file holds only what is true of this repo. Personal project: commits as `andrei@lav.ren`, `gh` user `elfensky`
 (identity per project: `~/vault/meta/registry.md`).
 
@@ -127,7 +127,7 @@ requires `check`; `main` takes PRs with a merge commit only and requires `check`
 Tracked in the life-cockpit vault under `#personal` (tracker: `elfensky/macos-apps-mcp`). The cockpit is the
 control plane (what to work on); this repo is where the work happens. Report progress by
 opening/closing issues and PRs as usual — the cockpit pulls from the tracker on its next
-`/sync`. Nothing to update in the vault; don't mirror cockpit state (milestones, due dates) here.
+04:00 sync (Chōkan). Nothing to update in the vault; don't mirror cockpit state (milestones, due dates) here.
 GSD projects: after `/gsd-new-project`, run `/cockpit-gsd-profile` once in this repo before planning the first slice.
 Roadmap: this repo owns its roadmap. `.planning/ROADMAP.md` (GSD) is the one roadmap file here; no second
 roadmap file lives in this repo.
