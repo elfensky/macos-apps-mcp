@@ -7,7 +7,9 @@ name: ci
 # load-time macOS import breaks CI. Lint-gate practice imported from the sibling repos (lintle,
 # descent-engine); no Python-version matrix to fan a shared lint leg across.
 # The suite runs twice: default, then MACOS_APPS_READ_ONLY=1 — a read-only deployment's tests must
-# stay green (GATE-07), and the read-only debt has grown unseen before (01-13).
+# stay green (GATE-07), and the read-only debt has grown unseen before (01-13). Each pass writes a
+# JUnit report, and scripts/ci_failure_summary.py turns its first failure into the job summary, so
+# a red run names the test, the file and the first error without a log search.
 
 on:
   push:
@@ -30,8 +32,14 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run pytest
-      - run: MACOS_APPS_READ_ONLY=1 uv run pytest
+      - run: uv run pytest --junitxml=reports/ci.xml
+      - name: Failed check, file and first error in the summary
+        if: failure()
+        run: uv run python scripts/ci_failure_summary.py reports/ci.xml >> "$GITHUB_STEP_SUMMARY"
+      - run: MACOS_APPS_READ_ONLY=1 uv run pytest --junitxml=reports/ci-readonly.xml
+      - name: Failed check, file and first error in the summary (read-only pass)
+        if: failure()
+        run: uv run python scripts/ci_failure_summary.py reports/ci-readonly.xml >> "$GITHUB_STEP_SUMMARY"
 
   linux-tools-list:
     runs-on: ubuntu-latest
