@@ -30,10 +30,12 @@ This file holds only what is true of this repo. Personal project: commits as `an
 
 ## Branches
 
-`develop` integrates. `main` releases: only `--no-ff` release cuts from `develop`, each tagged `vX.Y.Z`; the merge to
-`main` publishes to TestPyPI, and PyPI is a manual dispatch (`docs/RELEASING.md`). A PR to `develop` merges with
-`gh pr merge --rebase`. GitHub deletes the merged branch. Rulesets: `develop` takes PRs with rebase only and
-requires `check`; `main` takes PRs with a merge commit only and requires `check` and `bumped`.
+`develop` integrates and is the default branch. `main` releases: only `--no-ff` release cuts from `develop`, each
+tagged `vX.Y.Z`; the merge to `main` publishes to TestPyPI, and PyPI is a manual dispatch (`docs/RELEASING.md`).
+A PR to `develop` merges with `gh pr merge --rebase`; a release PR to `main` merges with `gh pr merge --merge`.
+Delete no branch after a merge: GitHub deletes the remote branch, and a session-start hook deletes the local one.
+Rulesets: `develop` takes PRs with rebase only and requires `check`; `main` takes PRs with a merge commit only and
+requires `check` and `bumped`.
 
 ## This repo's own rules
 
