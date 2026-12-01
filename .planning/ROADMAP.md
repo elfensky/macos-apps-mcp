@@ -618,15 +618,15 @@ Device-dependent Notes and draft changes retain their recorded probe prerequisit
 - The script guards cover every script in the package, the real send needs its opt-in, the default suite creates no real `EKEventStore`, and the tool layer has a dispatch test over `registry.TOOLS` (#581).
 - Each AppleScript Mail tool works while Mail.app is closed, or refuses with a directive that names Mail. The scripts address Mail by its bundle id, so the name cannot resolve to Mail's Quick Look extension (#585).
 - A reply is not refused only because another app took the focus during the window check, or the refusal names the check that failed and tells the person what to do (#607).
-- The quote check of a reply does not take the account signature for Mail's quote (#609). A key that Mail runs late, after a paste that did not settle, pastes nothing into another compose window, and the settle bound is measured on a device (#610). The reply sweep strips HTML in linear time (#611).
-- Owner decision 2026-11-21: #610 leaves this phase and stays open until a bug report. Clipboard and activation timing count as fine until then, and the timing measurements of plan 01 were not run.
+- The quote check of a reply does not take the account signature for Mail's quote (#609). After a paste that did not settle, a key that Mail runs late can paste only the call's own text, never the owner's clipboard: the reply insert never restores the clipboard (#610). The reply sweep strips HTML in linear time (#611).
+- Owner decision 2026-12-01: #610 is built in this phase with the no-restore design (plan 12); no device measurement of the settle bound is needed. It supersedes the decision of 2026-11-21 that #610 leaves this phase until a bug report. Activation timing still counts as fine until a bug report, and the timing measurements of plan 01 were not run.
 - The other parse steps of the reply sweep (text normalization, header parse, MIME parse) are bounded on crafted mail (#626, plan 11; found by the probe review of the #611 change on 2026-11-20).
 - The reply flow does not normalize a crafted original without a bound before the paste (#632). No plan yet: it changes the same compose code as #607, #609 and #610 and is planned with plan 07, after the measurement sitting.
 
 Bugs precede features (owner, 2026-10-11). The adversarial review of PR #566 found the first three; the owner put them in one phase before Phase 05.10 (2026-11-05). The codebase review of 2026-11-06 found #572 to #581; the owner added them to this phase (2026-11-06). The device run of the same day found #585, which joins the phase under the same rule. The 05.2-20 device sitting of 2026-11-19 found #607, which joins the phase under the same rule. The phase-close code review of Phase 05.2 (2026-11-19) found #609, #610 and #611, which join the phase under the same rule.
 **Requirements**: FIX-27, FIX-28, FIX-29, FIX-30, FIX-31, FIX-32, FIX-33, FIX-34, FIX-35, FIX-36 (#626; #568, GHSA-7772-4pjg-72m4, GHSA-xjgg-xphw-h6fp, #585, #607, #609, #610, #611, #581, #632 without a requirement id yet; the bugs #572 to #580 were implemented in PR #584)
 **Depends on:** Phase 05.6
-**Plans:** 7/11 plans complete (02 to 06 and 11 are merged; their requirements complete at the acceptance sitting). Plan 01 ran in reduced form on 2026-11-21 (M6 and M9; PR #642). Plan 07 is planned again: #607, #609 and #632, without #610. Before these plans: The ten review issues (#572 to #581) are implemented in [PR #584](https://github.com/elfensky/macos-apps-mcp/pull/584), merged 2026-11-06, without a GSD plan: one delegate for each package, integrated in one PR. #572 and #581 stay open for their remaining parts. #568 and the two advisories remain to plan. That PR lists the device checks for the Mail and EventKit changes.
+**Plans:** 7/11 plans complete (02 to 06 and 11 are merged; their requirements complete at the acceptance sitting). Plan 01 ran in reduced form on 2026-11-21 (M6 and M9; PR #642). Plan 07 built #607 and #609; its FIX-33 design for #610 stopped. Plan 12 (gap) builds the owner decision of 2026-12-01 on #610. Before these plans: The ten review issues (#572 to #581) are implemented in [PR #584](https://github.com/elfensky/macos-apps-mcp/pull/584), merged 2026-11-06, without a GSD plan: one delegate for each package, integrated in one PR. #572 and #581 stay open for their remaining parts. #568 and the two advisories remain to plan. That PR lists the device checks for the Mail and EventKit changes.
 
 Plans:
 **Wave 1** *(parallel: no shared source file)*
@@ -638,10 +638,11 @@ Plans:
 **Wave 2** *(blocked on Wave 1)*
 - [x] 05.12-05-PLAN.md — FIX-30 part 2: the other five apps by bundle id, held by a guard test (#585)
 - [x] 05.12-06-PLAN.md — FIX-35: the store lock for unit tests, and the closed guard gaps confirmed (#581)
-- [ ] 05.12-07-PLAN.md — FIX-31, FIX-32: the reply window check and the quote check (#607, #609), with #632; to be planned again without the late key (#610, owner 2026-11-21)
+- [ ] 05.12-07-PLAN.md — FIX-31, FIX-32: the reply window check and the quote check (#607, #609), with #632; FIX-33 (#610) stopped and moved to plan 12
 - [x] 05.12-11-PLAN.md — FIX-36: the read path of the reply sweep is bounded on crafted mail (#626)
 
 **Wave 3** *(blocked on Wave 2)*
+- [ ] 05.12-12-PLAN.md — gap, FIX-33: the reply insert never restores the clipboard (#610, owner decision 2026-12-01)
 - [ ] 05.12-08-PLAN.md — FIX-28, FIX-29: the two private advisories, fixed in their temporary private forks
 
 **Wave 4** *(blocked on Wave 3)*
