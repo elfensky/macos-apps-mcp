@@ -1327,8 +1327,9 @@ class MailAdapter:
         inline images) and puts the text on top of it through Accessibility (#348,
         FIX-16, facts §4e). ``include_quote=False`` replaces the whole body with the
         text, also through Accessibility. The reply opens in a Mail window that comes
-        to the front for about a second, and the clipboard is borrowed and restored.
-        The message is sent only after the text is confirmed in place; without
+        to the front for about a second, and the text is pasted through the clipboard,
+        which then holds the text (its earlier content is not put back). The message
+        is sent only after the text is confirmed in place; without
         Accessibility, or when the reply window, the text or Mail's quote cannot be
         confirmed, the call raises (``AccessibilityDenied`` / ``ComposeRefused``) and
         sends nothing: there is no plain-text fallback. The sending account is
@@ -1405,7 +1406,8 @@ class MailAdapter:
         it through Accessibility (#348, FIX-16, facts §4e); ``include_quote=False``
         replaces the whole body with the text, also through Accessibility. Accessibility
         must be on for macos-apps-mcp; Mail comes to the front for about a second and
-        the clipboard is borrowed and restored. Without Accessibility, or when the
+        the text is pasted through the clipboard, which then holds the text (its
+        earlier content is not put back). Without Accessibility, or when the
         reply window, the text or Mail's quote cannot be confirmed, the call raises
         (``AccessibilityDenied`` / ``ComposeRefused``): there is no plain-text
         fallback. It leaves no draft only when the error says "nothing was created": a

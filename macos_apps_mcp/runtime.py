@@ -1050,17 +1050,6 @@ def _post_cmd_key(pid: int, keycode: int) -> None:
         lib.CFRelease(ev)
 
 
-def _require_complete_snapshot(items: list, unreadable: int, type_count: int) -> None:
-    """A lossy snapshot would let the restore destroy the user's clipboard. Complete =
-    every type of every item returned data. No items but types present refuses; no
-    items and no types (an emptied pasteboard) is complete and restores by clearing."""
-    if unreadable or (not items and type_count):
-        raise ComposeRefused(
-            "clipboard: the clipboard could not be saved completely, so it was left "
-            "alone and nothing was pasted"
-        )
-
-
 class _Clipboard:
     """The general pasteboard, as far as the paste needs it. AppKit loads lazily, so a
     test that replaces ``_clipboard`` never touches it."""
@@ -1071,23 +1060,6 @@ class _Clipboard:
         self._ak = AppKit
         self._pb = AppKit.NSPasteboard.generalPasteboard()
 
-    def change_count(self) -> int:
-        return int(self._pb.changeCount())
-
-    def snapshot(self) -> list[dict[str, bytes]]:
-        items, unreadable = [], 0
-        for item in self._pb.pasteboardItems() or []:
-            one: dict[str, bytes] = {}
-            for t in item.types():
-                data = item.dataForType_(t)
-                if data is None:
-                    unreadable += 1
-                else:
-                    one[str(t)] = bytes(data)
-            items.append(one)
-        _require_complete_snapshot(items, unreadable, len(self._pb.types() or []))
-        return items
-
     def write_text(self, text: str) -> None:
         item = self._ak.NSPasteboardItem.alloc().init()
         item.setString_forType_(text, self._ak.NSPasteboardTypeString)
@@ -1095,17 +1067,6 @@ class _Clipboard:
             item.setData_forType_(F.NSData.data(), t)
         self._pb.clearContents()
         self._pb.writeObjects_([item])
-
-    def restore(self, snap: list[dict[str, bytes]]) -> None:
-        items = []
-        for types in snap:
-            item = self._ak.NSPasteboardItem.alloc().init()
-            for t, raw in types.items():
-                item.setData_forType_(F.NSData.dataWithBytes_length_(raw, len(raw)), t)
-            items.append(item)
-        self._pb.clearContents()
-        if items:
-            self._pb.writeObjects_(items)
 
 
 def _clipboard() -> _Clipboard:
@@ -1237,14 +1198,6 @@ def _confirm(
         )
 
 
-# FIX-26 (#589): the one refusal text for a clipboard that moved under the call
-_CLIPBOARD_CHANGED = (
-    "clipboard: the clipboard changed during the call (something was copied), so your "
-    "text was not inserted. Ask the user not to copy anything while a reply runs, "
-    "then run the call again"
-)
-
-
 def compose_insert(
     window_id: int,
     text: str,
@@ -1256,14 +1209,14 @@ def compose_insert(
     signature: str = "",
 ) -> None:
     """Put ``text`` at the top of the reply window ``window_id`` that the caller opened
-    in Mail, and confirm it landed (facts 4e, mechanism M2: one Cmd-V from a borrowed
-    and restored clipboard). Raises ``ComposeRefused`` naming the failed step.
+    in Mail, and confirm it landed (facts 4e, mechanism M2: the text goes onto the
+    clipboard, then one Cmd-V). Raises ``ComposeRefused`` naming the failed step.
 
     ``replace_all`` first selects the whole body (a reply with no quote). Otherwise
     ``quote_tail`` (the last words of the original) must follow the text, else the
-    call refuses: an unknown tail refuses before any write. ``rollback`` is called when
-    the paste did not settle, BEFORE the clipboard comes back, so a late Cmd-V cannot
-    paste the user's own clipboard into a reply that stays. ``tool`` is the tool whose
+    call refuses: an unknown tail refuses before any write. ``rollback`` is called once
+    when the paste did not settle or a step after the write raised, so the reply that
+    can still get a late Cmd-V does not stay. ``tool`` is the tool whose
     refusal this is (``mail_reply`` or ``reply_all``): the refusal names it, so the
     advice to retry with ``include_quote=False`` points at the tool the model called.
     ``signature`` is the signature that Mail put into this reply, used only to count the
@@ -1272,10 +1225,11 @@ def compose_insert(
 
     Identity rule: the target is Mail (constant), the window is the id the caller
     bound, and right before the write Mail's AX focused element must be a body inside
-    that window. The key goes to Mail's pid only; the borrowed item is marked
-    transient and concealed; the clipboard is restored unless the user copied
-    something newer. No text or clipboard content reaches a message or a log. Safe on
-    or off the worker.
+    that window. The key goes to Mail's pid only. The text is written to the clipboard
+    as one item marked transient and concealed, and it stays there on every path (owner
+    decision 2026-12-01, #610, facts 4e `Pasteboard`): a late Cmd-V can paste only this
+    text, never the user's earlier clipboard. No text or clipboard content reaches a
+    message or a log. Safe on or off the worker.
     """
 
     def work() -> None:
@@ -1290,8 +1244,6 @@ def compose_insert(
             )
         pid = _mail_pid()
         clip = _clipboard()
-        count = clip.change_count()  # BEFORE the snapshot: a copy during it is caught
-        snap = clip.snapshot()
         _hold_window(window_id)
         el = _focused_body(pid, window_id)
         if replace_all:
@@ -1299,32 +1251,23 @@ def compose_insert(
             time.sleep(_SELECT_ALL_WAIT_S)
             el = _focused_body(pid, window_id)  # right before the write
         before = squash_text(_read_body(el)[0])
-        if clip.change_count() != count:  # the last step before the write
-            raise ComposeRefused(_CLIPBOARD_CHANGED)
-        mine = None  # the change count right after OUR write
-        settled = False
         try:
             clip.write_text(text)
-            mine = clip.change_count()
             _post_cmd_key(pid, _KEY_V)
             settled = _wait_settled(el, text, before, replace_all)
-            if not settled and rollback is not None:
-                rollback()  # BEFORE the restore (facts 4e `Pasteboard`)
         except Exception:
             if rollback is not None:
                 rollback()
             raise
-        finally:
-            # a newer copy by the user stays; a write that failed midway is undone
-            moved = mine is not None and clip.change_count() != mine  # a newer copy
-            if not moved:
-                clip.restore(snap)
         if not settled:
-            if moved:
-                raise ComposeRefused(_CLIPBOARD_CHANGED)
+            if rollback is not None:
+                rollback()
+            # a copy between the write and Cmd-V is pasted instead, and lands here too
             raise ComposeRefused(
                 "confirmation: your text did not appear in the reply within "
-                f"{_PASTE_SETTLE_S:g} s"
+                f"{_PASTE_SETTLE_S:g} s. Mail may be busy, or "
+                "something was copied during the call. Ask the user not to copy "
+                "anything while a reply runs, then run the call again"
             )
         _confirm(el, text, replace_all, quote_tail, tool, signature)
 

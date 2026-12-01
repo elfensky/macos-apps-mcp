@@ -2400,8 +2400,8 @@ def test_reply_refusal_is_loud_when_the_discard_is_not_proven(monkeypatch):
 
 
 def test_reply_discards_once_when_compose_insert_rolls_back_itself(monkeypatch):
-    # facts 4e Pasteboard: an unsettled paste rolls the reply back BEFORE the restore,
-    # through the callback; the outer discard must not run a second script
+    # facts 4e Pasteboard: an unsettled paste rolls the reply back inside the insert
+    # step, through the callback; the outer discard must not run a second script
     def hook(kw):
         kw["rollback"]()
 
