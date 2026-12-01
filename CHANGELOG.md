@@ -68,6 +68,14 @@ surface may still shift between minor versions.
   target and keeps the generic text. The scripts of Notes, Messages, Music, Contacts and Safari
   address their app by bundle id too, and a test keeps every script in the id form. No device
   run covers the id form of these five apps yet either.
+- **The reply window check waits for a late activation and says which check failed** (#607).
+  When Mail was not the front app at the start of `mail_reply` or `reply_all`, the call
+  activated Mail once, waited 0.4 s and refused if Mail was still not in front. Now it activates
+  Mail once and then reads whether Mail is active every 50 ms, for at most 2.0 s, with no Apple
+  Event in the loop. A refusal now names the failed half: Mail did not become the active app in
+  time, or Mail is active and the reply window is not its front window. Both texts say that the
+  text was not inserted, and ask the user not to use the Mac while a reply runs and to run the call
+  again. The 2.0 s bound is a default and was not measured; the device check is still open.
 - **Opening the app after an update starts the new daemon** (#568). launchd keeps the old daemon
   process after the app is replaced. Before, an open after an update showed the old daemon's
   dashboard, or an alert that asked for a Terminal command. Now each open compares the running
