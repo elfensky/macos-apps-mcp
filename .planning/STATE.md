@@ -1,11 +1,11 @@
 ---
 gsd_state_version: "1.0"
 milestone: v0.11.0
-current_phase: "05.6"
-current_phase_name: "Bug fixes — Notes write safety and system folders in any language (#500, #501, #497, #471, #521, #540, #556)"
+current_phase: "05.12"
+current_phase_name: Bug fixes — the app after an upgrade and two private advisories
 status: executing
 stopped_at: "Phase 05.12: 7 of 11 plans are done (01 in reduced form, 02 to 06 and 11). Phase 05.6: plan 06 is done in reduced form. Owner decisions of 2026-11-21: the two sittings are reduced to unattended probes (M6, M9, Notes probe 1, Drafts probe 6); clipboard and activation timing count as fine until a bug report; issue 610 leaves Phase 05.12 and stays open; device runs go unattended on scratch data, and a real send goes only between the owner's own addresses. The facts are on develop (PR 642). Next, no owner needed: plan 05.12-07 planned again (issues 607, 609 and 632, default bounds, unit tests); the code plans for issues 500 and 521 from the 05.6-06 verdicts. Then the private lane (plan 08), the acceptance run on a signed build (plan 09) and the release (plan 10). Issues 611, 568, 585, 581 and 626 stay open until that acceptance. Open for the owner: the CodeQL default setup (PR 617 is closed; the default setup is still configured), the three UI-review items of the Health page, the page-key rotation (T-05.2-22), the Dependabot PRs 644 and 648. The installed app is release 0.16.1; develop is ahead of it."
-last_updated: "2026-11-30T21:41:42.000Z"
+last_updated: "2026-11-30T21:42:07.886Z"
 state_head: 5b27a8e5330aa98ed610ac217eb30229ce7e49e6
 progress:
   total_phases: 21
@@ -23,13 +23,13 @@ last_activity_desc: "PR 646 dropped the manual branch delete from the merge text
 See: [PROJECT.md](PROJECT.md) (updated 2026-11-04)
 
 **Core value:** Safe writes are the goal. Current audit persistence is best effort; recovery applies to selected Mail operations.
-**Current focus:** Phase 05.6 — bugs against the merged MCP 2 and FastMCP 4 implementation.
+**Current focus:** Phase 05.12 — Bug fixes — the app after an upgrade and two private advisories
 
 ## Current Position
 
-Phase: 05.6 — probe-independent bug fixes.
+Phase: 05.12 (Bug fixes — the app after an upgrade and two private advisories) — EXECUTING
 Plans: 05.6-01/02/03/04 are merged after review and green CI. Plan 05 is implemented and awaits device acceptance; plan 06 (the owner probe sitting) ran unattended in reduced form on 2026-11-21. Phase 05.4 is complete (2026-11-06).
-Status: Discovery-error follow-up #561 is merged. Garage cutover and publication are complete. Trash-safety PR #559 is merged (2026-11-06). The 2026-11-06 review fixes (#572 to #581) are merged in PR #584 (Phase 05.12); #572 and #581 stay open for their remaining parts. Read-only inventories on both physical Macs found no ambiguity; localized write acceptance remains pending. Notes and draft changes ran reduced device probes on 2026-11-21; full acceptance stays in Phase 05.12.
+Status: Executing Phase 05.12
 Phase 05.2 is complete (2026-11-19, verification passed). 20 of 20 plans executed. The 05.2-20 sitting (build 13417ee, 2026-11-19) passed: `drafts_copy` `none` on the original that ends with an inline image, Drafts clean at +2 and +15 min; #348, #516 and #589 are closed. G-05.2-5 and G-05.2-6 are closed by the owner's answers, without device evidence (05.2-20-SUMMARY.md). The window-check refusal seen at the sitting is #607.
 Migration verification: 3097 tests passed on Python 3.14; 105 integration tests deselected; lint and formatting passed.
 Both signed bundle slices passed import, stream, entitlement, and runtime checks. Signed arm64 installation, bounded reads, one Mail recovery route, and a 6.087-second tool call passed at 7bc8607. [Notarization and physical Intel installation](overnight/2026-11-04-notarization-intel-acceptance.md) passed at the same runtime source. On build 3dd93b2, the read-only device suite passed (19 passed, 0 failed), and a real frontend survived a daemon restart and an outage ([05.4 UAT](phases/05.4-mcp-2-fastmcp-4-migration/05.4-UAT.md)).
@@ -111,6 +111,7 @@ Their verification fingerprints are stale against current source. These counts d
 - [Phase 05.12]: Owner decisions 2026-11-20 (question tool, after the research page): opening the app restarts an older daemon at once, also while a call runs (the client gets the uncertain-outcome answer); a tool that needs Mail starts Mail when Mail is closed (scripts address the app by id); every app's scripts move to the id form in this phase, not only Mail's; the two private advisories are the last lane of the phase, written in GitHub's temporary private forks that the owner creates, and merged directly before the release. Research defaults that stand until the owner vetoes them (05.12-RESEARCH.md): one self-closing alert during the wait, a 300 s wait bound, a bounded activation poll with two refusal texts and no second activation, the unreadable-signature residual, a 2,000,000-character cap for the sweep's body read.
 - [Phase 05.12, Phase 05.6]: Owner decisions 2026-11-21 (question tool): test the mechanical parts by unit test; clipboard and activation timing count as fine until a bug report; the two owner sittings are reduced to unattended probes (05.12-01: M6 and M9; 05.6-06: probes 1 and 6); device runs go unattended without a question before each run, on scratch mail and scratch notes only, never on a family account, and may quit and start Mail and Notes; a real send goes only between the owner's own addresses after a dry-run preview; #610 stays open and leaves Phase 05.12.
 - [Phase 05.12]: Owner decision 2026-11-20 (question tool): the two AGENTS.md clauses are added (bundle ids in `runtime.BUNDLE_IDS`; the store lock in the hermetic-tests rule), PR 631. Orchestrator decisions 2026-11-20 (the owner may veto; 05.12-11-PLAN.md): plan 11 bounds the sweep's read path only, and the compose-path part is issue 632 for the plan 07 round; the bounds are 30 combining marks, a 131,072-byte header read with a 998-character field value and a 200,000-character parse budget, 50,000,000 bytes, 1,000,000 lines, 1,000 part-delimiter lines and 8 parsed candidate rows. Known effect of the budget: a message with more than about 43 attachments that all have the longest non-ASCII file names reads `header_too_large` (nothing is deleted for it).
+
 Decisions are logged in PROJECT.md Key Decisions table.
 Recent decisions affecting current work:
 
