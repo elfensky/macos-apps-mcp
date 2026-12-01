@@ -76,6 +76,12 @@ surface may still shift between minor versions.
   time, or Mail is active and the reply window is not its front window. Both texts say that the
   text was not inserted, and ask the user not to use the Mac while a reply runs and to run the call
   again. The 2.0 s bound is a default and was not measured; the device check is still open.
+- **The quote check of a reply does not take the signature for Mail's quote** (#609). Before,
+  `mail_reply` and `reply_all` with the quote on confirmed a reply when the original's last
+  words occurred anywhere after the text, and a signature that ends with the same words
+  could satisfy this when Mail's quote was missing. Now the words must occur more often after
+  the text than in the signature that Mail put into the reply. When the signature cannot be
+  read, the older check applies. The device check is still open.
 - **Opening the app after an update starts the new daemon** (#568). launchd keeps the old daemon
   process after the app is replaced. Before, an open after an update showed the old daemon's
   dashboard, or an alert that asked for a Terminal command. Now each open compares the running
