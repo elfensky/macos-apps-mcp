@@ -1722,6 +1722,9 @@ def _cr_confirm(monkeypatch, body, signature, complete=True):
         (f"\n{_CR_TAIL}", "", True),
         # a one-word original whose word is in the signature
         ("\nregards", "regards", False),
+        # the signature holds the tail across its own line break: counted by letters
+        # and digits too, so it still refuses without the quote
+        (f"\n{_CR_TAIL}", "Kind regards,\nBob", False),
     ],
 )
 def test_confirm_count_rule(monkeypatch, rest, signature, passes):
@@ -1743,11 +1746,12 @@ def test_confirm_count_rule_one_word_original_passes_with_the_quote(monkeypatch)
 
 
 def test_confirm_count_rule_keeps_both_refusal_texts(monkeypatch):
-    with pytest.raises(runtime.ComposeRefused, match="quote of the original"):
+    with pytest.raises(runtime.ComposeRefused, match="quote of the original") as one:
         _cr_confirm(monkeypatch, f"{_TEXT}\n{_CR_TAIL}", _CR_TAIL)
-    with pytest.raises(runtime.ComposeRefused, match="too long to check") as exc:
+    with pytest.raises(runtime.ComposeRefused, match="too long to check") as two:
         _cr_confirm(monkeypatch, f"{_TEXT}\n{_CR_TAIL}", _CR_TAIL, complete=False)
-    assert "Kind" not in str(exc.value)  # the signature text is never in a refusal
+    for exc in (one, two):  # the signature text is never in a refusal
+        assert "Kind" not in str(exc.value)
 
 
 def test_compose_insert_count_rule_passes_the_signature_to_confirm(monkeypatch):
