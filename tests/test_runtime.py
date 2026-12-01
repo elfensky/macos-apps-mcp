@@ -1523,21 +1523,50 @@ def test_frontmost_is_not_read_from_nsworkspace_or_the_window_order():
 
 
 class _Front:
-    """Fakes the pieces of the window check: who is in front, the window's index."""
+    """Fakes the pieces of the window check: who is in front, the window's index.
+    ``activates_after`` is the fake-clock time after the activation script at which Mail
+    becomes the active app (None: only ``after`` changes it, at the script itself)."""
 
-    def __init__(self, monkeypatch, *, front=1, index=1, after=None):
+    def __init__(
+        self, monkeypatch, *, front=1, index=1, after=None, activates_after=None
+    ):
         self.front, self.index, self.after = front, index, after
+        self.activates_after = activates_after
         self.osa: list = []
-        monkeypatch.setattr(runtime, "_mail_active", lambda pid: self.front == pid)
+        self.index_reads = 0
+        self.active_reads = 0
+        self.clock = 0.0
+        self.activated_at: float | None = None
+        monkeypatch.setattr(runtime, "_mail_active", self._active)
         monkeypatch.setattr(runtime, "_mail_pid", lambda: 4242)
-        monkeypatch.setattr(runtime, "_window_index", lambda wid: self.index)
+        monkeypatch.setattr(runtime, "_window_index", self._index)
         monkeypatch.setattr(runtime, "run_osascript", self._osa)
         monkeypatch.setattr(
-            runtime, "time", types.SimpleNamespace(sleep=lambda s: None)
+            runtime,
+            "time",
+            types.SimpleNamespace(monotonic=lambda: self.clock, sleep=self._sleep),
         )
+
+    def _sleep(self, seconds):
+        self.clock += seconds
+
+    def _active(self, pid):
+        self.active_reads += 1
+        if (
+            self.activates_after is not None
+            and self.activated_at is not None
+            and self.clock - self.activated_at >= self.activates_after - 1e-9
+        ):
+            self.front = 4242
+        return self.front == pid
+
+    def _index(self, wid):
+        self.index_reads += 1
+        return self.index
 
     def _osa(self, script, *argv, **kw):
         self.osa.append((script, argv))
+        self.activated_at = self.clock
         if self.after is not None:  # activating Mail changes what the next read says
             self.front, self.index = self.after
         return "activated"
@@ -1592,6 +1621,47 @@ def test_hold_window_refuses_when_activating_did_not_bring_the_window_first(
     with pytest.raises(runtime.ComposeRefused, match="window check"):
         runtime._hold_window(77)
     assert [a[0] for a in rig.osa] == [runtime._ACTIVATE_WINDOW]
+
+
+def test_window_poll_passes_a_late_activation_inside_the_bound(monkeypatch):
+    rig = _Front(monkeypatch, front=999, index=1, activates_after=0.3)
+    runtime._hold_window(77)
+    assert [a[0] for a in rig.osa] == [runtime._ACTIVATE_WINDOW]  # one activation
+
+
+def test_window_poll_reads_no_window_index_inside_the_loop(monkeypatch):
+    rig = _Front(monkeypatch, front=999, index=1, activates_after=0.5)
+    runtime._hold_window(77)
+    assert len(rig.osa) == 1  # the activation only: no Apple Event in the loop
+    assert rig.active_reads > 3  # the loop polled
+    assert rig.index_reads <= 2  # the first check never reads it (Mail not active)
+
+
+def test_window_poll_names_mail_not_active_at_the_bound(monkeypatch):
+    rig = _Front(monkeypatch, front=999, index=1)
+    with pytest.raises(runtime.ComposeRefused) as exc:
+        runtime._hold_window(77)
+    assert str(exc.value) == runtime._WINDOW_NOT_ACTIVE
+    msg = str(exc.value)
+    assert msg.startswith("window check:") and "not inserted" in msg
+    assert "not to use the Mac" in msg and "run the call again" in msg
+    assert rig.clock >= runtime._ACTIVATE_WAIT_S
+    assert len(rig.osa) == 1
+
+
+def test_window_poll_names_the_reply_window_not_in_front(monkeypatch):
+    rig = _Front(monkeypatch, front=4242, index=2)
+    with pytest.raises(runtime.ComposeRefused) as exc:
+        runtime._hold_window(77)
+    assert str(exc.value) == runtime._WINDOW_NOT_FRONT
+    msg = str(exc.value)
+    assert msg.startswith("window check:") and "front window" in msg
+    assert "not to use the Mac" in msg and "run the call again" in msg
+    assert len(rig.osa) == 1
+
+
+def test_window_poll_bound_is_the_verdict_value():
+    assert runtime._ACTIVATE_WAIT_S == 2.0  # 607-poll-bound of the plan 01 verdicts
 
 
 def test_compose_insert_sends_no_key_when_the_window_cannot_be_held(monkeypatch):

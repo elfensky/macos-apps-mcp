@@ -2305,6 +2305,24 @@ def test_reply_keeps_mails_quote_through_the_insert_seam(monkeypatch):
     assert "set content" not in mail_outgoing._REPLY_OPEN
 
 
+@pytest.mark.parametrize(
+    "text, half",
+    [
+        (runtime._WINDOW_NOT_ACTIVE, "did not become the active app"),
+        (runtime._WINDOW_NOT_FRONT, "not Mail's front window"),
+    ],
+)
+def test_reply_window_poll_refusal_reaches_the_caller_with_its_directive(
+    monkeypatch, text, half
+):
+    _ReplyRig(monkeypatch, insert_error=ComposeRefused(text))
+    with pytest.raises(ComposeRefused) as exc:
+        mail.MailAdapter().reply("<abc@x>", "inbox", "Hi")
+    msg = str(exc.value)
+    assert "window check:" in msg and half in msg
+    assert "not to use the Mac while a reply runs" in msg
+
+
 def test_reply_refuses_before_any_write_without_accessibility(monkeypatch):
     rig = _ReplyRig(monkeypatch, trusted=False)
     with pytest.raises(AccessibilityDenied) as exc:
