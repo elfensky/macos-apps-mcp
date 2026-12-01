@@ -1179,15 +1179,30 @@ def _wait_settled(el, text: str, before: str, replace_all: bool = False) -> bool
         time.sleep(0.05)
 
 
+def _tail_not_proven(quote_tail: str | None, rest: str, signature: str) -> bool:
+    """The signature can hold the original's last words, so only one more occurrence of
+    the tail than the signature brings is proof of Mail's quote (#609). With no readable
+    signature this is the older "tail occurs" check."""
+    tail, after = _alnum(quote_tail or ""), _alnum(rest)
+    return tail not in after or after.count(tail) <= _alnum(signature).count(tail)
+
+
 def _confirm(
-    el, text: str, replace_all: bool, quote_tail: str | None, tool: str = "mail_reply"
+    el,
+    text: str,
+    replace_all: bool,
+    quote_tail: str | None,
+    tool: str = "mail_reply",
+    signature: str = "",
 ) -> None:
     """Facts 4e `Confirm`, after a settled paste: the text is first and, in a quoted
     reply, the original's own tail follows it; after a whole-body replace nothing
     follows. Compared squashed (the AX walk drops empty lines); the tail compares by
     letters and digits only (``_alnum``). A body read that was cut short proves nothing
     about what follows, so it never confirms a whole-body replace and gets its own
-    refusal reason when the tail was not seen."""
+    refusal reason when the tail was not seen. ``signature`` is the signature that Mail
+    put into this reply: only its count of the tail is used (#609), it never enters a
+    message."""
     read, complete = _read_body(el)
     body = _body_text(read)
     want = squash_text(text)
@@ -1205,7 +1220,7 @@ def _confirm(
                 "confirmation: the reply could not be read to its end through "
                 "Accessibility, so the whole-body replace cannot be confirmed"
             )
-    elif _alnum(quote_tail or "") not in _alnum(rest):
+    elif _tail_not_proven(quote_tail, rest, signature):
         if not complete:
             raise ComposeRefused(
                 "confirmation: the reply is too long to check through Accessibility, "
@@ -1238,6 +1253,7 @@ def compose_insert(
     quote_tail: str | None = None,
     rollback: Callable[[], object] | None = None,
     tool: str = "mail_reply",
+    signature: str = "",
 ) -> None:
     """Put ``text`` at the top of the reply window ``window_id`` that the caller opened
     in Mail, and confirm it landed (facts 4e, mechanism M2: one Cmd-V from a borrowed
@@ -1250,6 +1266,9 @@ def compose_insert(
     paste the user's own clipboard into a reply that stays. ``tool`` is the tool whose
     refusal this is (``mail_reply`` or ``reply_all``): the refusal names it, so the
     advice to retry with ``include_quote=False`` points at the tool the model called.
+    ``signature`` is the signature that Mail put into this reply, used only to count the
+    tail in it; it never enters a message or a log. Empty (it did not read): the older
+    check applies (facts 4e `Confirm`).
 
     Identity rule: the target is Mail (constant), the window is the id the caller
     bound, and right before the write Mail's AX focused element must be a body inside
@@ -1307,7 +1326,7 @@ def compose_insert(
                 "confirmation: your text did not appear in the reply within "
                 f"{_PASTE_SETTLE_S:g} s"
             )
-        _confirm(el, text, replace_all, quote_tail, tool)
+        _confirm(el, text, replace_all, quote_tail, tool, signature)
 
     return work() if on_worker() else run_native(work)
 

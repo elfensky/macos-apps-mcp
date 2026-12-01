@@ -2323,6 +2323,34 @@ def test_reply_window_poll_refusal_reaches_the_caller_with_its_directive(
     assert "not to use the Mac while a reply runs" in msg
 
 
+@pytest.mark.parametrize("signature", ["-- \nBob Example", ""])
+def test_reply_count_rule_flow_passes_its_signature_to_compose_insert(
+    monkeypatch, signature
+):
+    rig = _ReplyRig(monkeypatch)
+    opened = (28, 15927, "bob@corp.com", signature)
+    monkeypatch.setattr(mail_outgoing, "_parse_open", lambda raw: opened)
+    mail.MailAdapter().reply("<abc@x>", "inbox", "Hi", include_quote=True)
+    assert rig.call("compose_insert")[3]["signature"] == signature
+
+
+def test_reply_count_rule_refusal_holds_no_signature_text(monkeypatch):
+    monkeypatch.setattr(
+        mail_outgoing,
+        "_parse_open",
+        lambda raw: (28, 15927, "bob@corp.com", "SECRET-SIGNATURE-TEXT"),
+    )
+    _ReplyRig(
+        monkeypatch,
+        insert_error=ComposeRefused(
+            "confirmation: Mail's quote of the original does not follow your text"
+        ),
+    )
+    with pytest.raises(ComposeRefused) as exc:
+        mail.MailAdapter().reply("<abc@x>", "inbox", "Hi")
+    assert "SECRET-SIGNATURE-TEXT" not in str(exc.value)
+
+
 def test_reply_refuses_before_any_write_without_accessibility(monkeypatch):
     rig = _ReplyRig(monkeypatch, trusted=False)
     with pytest.raises(AccessibilityDenied) as exc:
