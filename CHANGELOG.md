@@ -82,6 +82,18 @@ surface may still shift between minor versions.
   could satisfy this when Mail's quote was missing. Now the words must occur more often after
   the text than in the signature that Mail put into the reply. When the signature cannot be
   read, the older check applies. The device check is still open.
+- **A reply leaves its text on the clipboard** (#610). `mail_reply` and `reply_all` paste the
+  reply text through the clipboard. Before, the call put the earlier clipboard content back after
+  the paste. When the paste did not show in time, a paste key that Mail ran late could then paste
+  that earlier content, for example a password, into a compose window, and Mail's autosave stores
+  such a window in Drafts (possible, not seen on a device). Now the clipboard holds the reply text
+  after a reply, and the earlier content is not put back. The item carries the markers that tell
+  clipboard-history tools to skip it. Two cases stay possible and were not run on a device: a late
+  paste key can paste the reply text into another compose window, and with `include_quote=False`
+  a late select-all and paste can replace the body of the compose window that is in front. The
+  refusal for a paste that did not show now names a copy during the call as a possible cause and
+  asks the user not to copy while a reply runs; the separate clipboard-changed refusal (#589) is
+  gone. The device check is still open.
 - **Opening the app after an update starts the new daemon** (#568). launchd keeps the old daemon
   process after the app is replaced. Before, an open after an update showed the old daemon's
   dashboard, or an alert that asked for a Terminal command. Now each open compares the running

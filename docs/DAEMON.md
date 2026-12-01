@@ -245,8 +245,9 @@ quote by putting your text on top of Mail's reply window through Accessibility. 
 list is named "Device Control and Data Access" in System Settings → Privacy & Security), add
 `/Applications/macos-apps-mcp.app` and switch it on. Grant it to the bundle, never to a terminal:
 a terminal's grant gives every program run in it control of the Mac's windows. While a reply is
-built, Mail comes to the front for about a second, and the clipboard is borrowed and restored.
-Without the grant those two tools refuse and leave nothing. `doctor` reports it as
+built, Mail comes to the front for about a second, and the text is pasted through the clipboard,
+which then holds the text (its earlier content is not put back). Without the grant those two tools
+refuse and leave nothing. `doctor` reports it as
 `accessibility`, and the Health page shows an `Accessibility` row. A change to the switch takes
 effect at once: the daemon reads it through a fresh check process on every call, so it needs no
 restart.
