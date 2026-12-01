@@ -707,9 +707,10 @@ def mail_reply(
     (also through Accessibility), so no quote at all.
     Accessibility is needed for macos-apps-mcp (System Settings > Privacy & Security >
     Device Control and Data Access; called Accessibility before macOS 27). Mail comes
-    to the front for about a second, and the clipboard is borrowed and restored. The
-    call REFUSES when Accessibility is off, when Mail's reply window cannot be
-    confirmed, when the text does not land first, or when Mail's own reply has no quote
+    to the front for about a second, and the text is pasted through the clipboard,
+    which then holds the text (its earlier content is not put back). The call REFUSES
+    when Accessibility is off, when Mail's reply window cannot be confirmed, when the
+    text does not land first, or when Mail's own reply has no quote
     (Mail's setting "Quote the text of the original message" is off, or a text
     selection is left in Mail's message viewer). A refusal before the reply window
     opened leaves nothing. A refusal after it opened takes about 45 seconds: the call
@@ -1026,8 +1027,9 @@ def reply_all(
     A real send needs Accessibility for macos-apps-mcp (System Settings > Privacy &
     Security > Device Control and Data Access; called Accessibility before macOS 27).
     The reply opens in a Mail window that comes to the front for about a second, and
-    the clipboard is borrowed and restored. The call sends ONLY after your text is
-    confirmed in place above Mail's quote. It REFUSES, and sends nothing, when
+    the text is pasted through the clipboard, which then holds the text (its earlier
+    content is not put back). The call sends ONLY after your text is confirmed in
+    place above Mail's quote. It REFUSES, and sends nothing, when
     Accessibility is off, when Mail's reply window cannot be confirmed, when the text
     does not land first, or when Mail's own reply has no quote (Mail's setting "Quote
     the text of the original message" is off, or a text selection is left in Mail's

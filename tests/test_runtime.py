@@ -798,30 +798,16 @@ def test_accessibility_trusted_real_child_returns_a_bool():
 
 
 class _Clip:
-    """A fake general pasteboard: records the order of its calls."""
+    """A fake general pasteboard with the one method the paste uses. A snapshot, a
+    restore or a change count raises AttributeError (owner decision 2026-12-01)."""
 
-    def __init__(self, events, items=None):
+    def __init__(self, events):
         self.events = events
-        self.items = items if items is not None else [{"public.utf8-plain-text": b"x"}]
-        self.count = 10
         self.written: list[str] = []
-
-    def change_count(self):
-        return self.count
-
-    def snapshot(self):
-        self.events.append("snapshot")
-        return [dict(i) for i in self.items]
 
     def write_text(self, text):
         self.events.append("write")
         self.written.append(text)
-        self.count += 1
-
-    def restore(self, snap):
-        self.events.append("restore")
-        self.items = snap
-        self.count += 1
 
 
 def _compose_rig(
@@ -831,7 +817,6 @@ def _compose_rig(
     held=True,
     focused=True,
     trusted=True,
-    items=None,
     complete=True,
 ):
     """Replace every private loader of compose_insert. ``bodies`` is the AX read-back
@@ -841,7 +826,7 @@ def _compose_rig(
     keys: list = []
     reads = iter(bodies)
     last = [bodies[0]]
-    clip = _Clip(events, items)
+    clip = _Clip(events)
     clock = [0.0]
 
     def read(_el):
@@ -1035,10 +1020,10 @@ def test_compose_insert_targets_mails_window_only(monkeypatch):
     assert keys == [(4242, 9)]  # exactly one Cmd-V, to Mail's pid
     assert ("hold", 77) in events and ("focus", 4242, 77) in events
     assert clip.written == [_TEXT]
-    # the order of facts 4e `Insert`: snapshot, window, focus, write, key, restore
+    # the order of facts 4e `Insert` without its snapshot (`Pasteboard`): window, focus,
+    # write; nothing after the write touches the clipboard
     names = [e if isinstance(e, str) else e[0] for e in events]
-    assert names.index("snapshot") < names.index("hold") < names.index("focus")
-    assert names.index("focus") < names.index("write") < names.index("restore")
+    assert names.index("hold") < names.index("focus") < names.index("write")
 
 
 def test_post_cmd_key_sends_one_down_and_one_up_to_mails_pid_only(monkeypatch):
@@ -1068,7 +1053,7 @@ def test_post_cmd_key_sends_one_down_and_one_up_to_mails_pid_only(monkeypatch):
 
 
 def test_compose_insert_refuses_unconfirmed_text(monkeypatch):
-    # the body never changes: not settled -> the reply is rolled back BEFORE the restore
+    # the body never changes: not settled -> the reply is rolled back once
     events, clip, keys = _compose_rig(monkeypatch, ["old body"])
     with pytest.raises(runtime.ComposeRefused, match="confirmation"):
         _REAL_COMPOSE_INSERT(
@@ -1077,8 +1062,7 @@ def test_compose_insert_refuses_unconfirmed_text(monkeypatch):
             quote_tail="tail words",
             rollback=lambda: events.append("rollback"),
         )
-    assert "rollback" in events and "restore" in events
-    assert events.index("rollback") < events.index("restore")
+    assert events.count("rollback") == 1
     assert (4242, 9) in keys
 
 
@@ -1171,25 +1155,30 @@ def test_compose_insert_seam_takes_no_target_app():
     assert runtime._MAIL_EXECUTABLE.endswith(b"/Mail.app/Contents/MacOS/Mail")
 
 
-def test_compose_insert_restores_every_pasteboard_item(monkeypatch):
-    items = [
-        {"public.utf8-plain-text": b"a", "public.html": b"<b>a</b>"},
-        {"com.example.one": b"\x00\x01", "com.example.two": b"b"},
-    ]
-    events, clip, _ = _compose_rig(monkeypatch, ["tail", f"{_TEXT}\ntail"], items=items)
-    _REAL_COMPOSE_INSERT(77, _TEXT, quote_tail="tail")
-    assert clip.items == items
-    # and also when the insert raised
-    events, clip, _ = _compose_rig(monkeypatch, ["old"], items=items)
-    monkeypatch.setattr(
-        runtime, "_post_cmd_key", lambda *a: (_ for _ in ()).throw(OSError("boom"))
-    )
-    with pytest.raises(OSError):
+@pytest.mark.parametrize(
+    ("bodies", "key_error", "raises"),
+    [
+        pytest.param(["tail", f"{_TEXT}\ntail"], False, None, id="settled"),
+        pytest.param(["old"], False, runtime.ComposeRefused, id="not_settled"),
+        pytest.param(["old"], True, OSError, id="step_raised"),
+    ],
+)
+def test_compose_insert_no_restore_text_stays_on_every_path(
+    monkeypatch, bodies, key_error, raises
+):
+    # owner decision 2026-12-01 (#610): the text stays on the clipboard. The fake has
+    # write_text only, so a snapshot, a restore or a change count fails this test
+    events, clip, _ = _compose_rig(monkeypatch, bodies)
+    if key_error:
+        monkeypatch.setattr(
+            runtime, "_post_cmd_key", lambda *a: (_ for _ in ()).throw(OSError("boom"))
+        )
+    with pytest.raises(raises) if raises else contextlib.nullcontext():
         _REAL_COMPOSE_INSERT(77, _TEXT, quote_tail="tail")
-    assert clip.items == items
+    assert events.count("write") == 1 and clip.written == [_TEXT]
 
 
-def test_compose_insert_undoes_a_clipboard_write_that_failed_midway(monkeypatch):
+def test_compose_insert_no_restore_failed_write_rolls_back_once(monkeypatch):
     events, clip, keys = _compose_rig(monkeypatch, ["old"])
 
     def broken(_text):
@@ -1197,22 +1186,10 @@ def test_compose_insert_undoes_a_clipboard_write_that_failed_midway(monkeypatch)
 
     monkeypatch.setattr(clip, "write_text", broken)
     with pytest.raises(OSError):
-        _REAL_COMPOSE_INSERT(77, _TEXT, quote_tail="tail")
-    assert "restore" in events and keys == []  # no key event for a failed write
-
-
-def test_compose_insert_keeps_a_newer_user_copy(monkeypatch):
-    events, clip, _ = _compose_rig(monkeypatch, ["tail", f"{_TEXT}\ntail"])
-    real_read = runtime._read_body
-
-    def read(el):
-        if "write" in events:
-            clip.count += 5  # the user copies something while the paste settles
-        return real_read(el)
-
-    monkeypatch.setattr(runtime, "_read_body", read)
-    _REAL_COMPOSE_INSERT(77, _TEXT, quote_tail="tail")
-    assert "restore" not in events
+        _REAL_COMPOSE_INSERT(
+            77, _TEXT, quote_tail="tail", rollback=lambda: events.append("rollback")
+        )
+    assert events.count("rollback") == 1 and keys == []  # no key event
 
 
 def test_compose_insert_marks_the_borrowed_clipboard_transient():
@@ -1222,94 +1199,54 @@ def test_compose_insert_marks_the_borrowed_clipboard_transient():
     )
 
 
-def test_compose_insert_refuses_a_changed_clipboard_before_writing(monkeypatch):
-    events, clip, keys = _compose_rig(monkeypatch, ["x"])
-    real_focus = runtime._focused_body
-
-    def focus(pid, wid):
-        clip.count += 1  # a copy between the snapshot and the write
-        return real_focus(pid, wid)
-
-    monkeypatch.setattr(runtime, "_focused_body", focus)
-    with pytest.raises(runtime.ComposeRefused, match="clipboard") as refused:
-        _REAL_COMPOSE_INSERT(77, _TEXT, quote_tail="tail")
-    # FIX-26 (#589): the refusal names the cause and asks the user not to copy
-    assert str(refused.value).startswith("clipboard:")
-    assert "clipboard changed during the call" in str(refused.value)
-    assert "not to copy anything while a reply runs" in str(refused.value)
-    assert "write" not in events and keys == []
-
-
-def test_compose_insert_names_the_clipboard_when_it_changed_during_the_paste(
-    monkeypatch,
-):
-    # FIX-26 (#589): the user copies while the paste runs and the body never settles
-    events, clip, keys = _compose_rig(monkeypatch, ["old"])
-    real_read = runtime._read_body
-
-    def read(el):
-        if "write" in events:
-            clip.count += 1  # a copy during the paste
-        return real_read(el)
-
-    monkeypatch.setattr(runtime, "_read_body", read)
+def test_compose_insert_no_restore_settle_refusal_names_a_copy(monkeypatch):
+    # the text never shows. A copy between the write and Cmd-V looks the same: Cmd-V
+    # pastes the copy. FIX-26 (#589): the one settle text names that possible cause
+    events, _, _ = _compose_rig(monkeypatch, ["old"])
     with pytest.raises(runtime.ComposeRefused) as refused:
         _REAL_COMPOSE_INSERT(
             77, _TEXT, quote_tail="tail", rollback=lambda: events.append("rollback")
         )
-    assert str(refused.value).startswith("clipboard:")
-    assert "clipboard changed during the call" in str(refused.value)
-    assert "not to copy anything while a reply runs" in str(refused.value)
-    assert "did not appear" not in str(refused.value)
-    assert "rollback" in events  # the reply is discarded as for every refusal
-    assert "restore" not in events  # the newer copy stays
+    msg = str(refused.value)
+    assert msg.startswith("confirmation:")
+    assert "did not appear in the reply within 1 s" in msg
+    assert "something was copied during the call" in msg
+    assert "not to copy anything while a reply runs" in msg
+    assert events.count("rollback") == 1
 
 
-def test_compose_insert_without_a_clipboard_change_keeps_the_settle_refusal(
-    monkeypatch,
+@pytest.mark.parametrize("key_error", [False, True], ids=["not_settled", "step_raised"])
+def test_compose_insert_no_restore_rollback_that_raises_runs_once(
+    monkeypatch, key_error
 ):
-    events, clip, keys = _compose_rig(monkeypatch, ["old"])
-    with pytest.raises(runtime.ComposeRefused) as refused:
-        _REAL_COMPOSE_INSERT(
-            77, _TEXT, quote_tail="tail", rollback=lambda: events.append("rollback")
+    _compose_rig(monkeypatch, ["old"])
+    if key_error:
+        monkeypatch.setattr(
+            runtime, "_post_cmd_key", lambda *a: (_ for _ in ()).throw(OSError("boom"))
         )
-    assert "did not appear in the reply within 1 s" in str(refused.value)
-    assert "clipboard changed" not in str(refused.value)
-    assert events.index("rollback") < events.index("restore")
+    calls: list = []
+
+    def rollback():
+        calls.append("rollback")
+        raise RuntimeError("discard failed")
+
+    with pytest.raises(RuntimeError):
+        _REAL_COMPOSE_INSERT(77, _TEXT, quote_tail="tail", rollback=rollback)
+    assert calls == ["rollback"]
 
 
-def test_compose_insert_checks_the_clipboard_last_before_the_write(monkeypatch):
-    # facts 4e `Insert` (3) -> (4): nothing sits between the changeCount check and the
-    # write. A copy made while the body is read for the "before" text must be caught;
-    # with the read after the check, the old snapshot would be restored over it.
-    events, clip, keys = _compose_rig(monkeypatch, ["x"])
-    real_read = runtime._read_body
-
-    def read(el):
-        if "write" not in events:
-            clip.count += 1  # the owner copies while the pre-write body read runs
-        return real_read(el)
-
-    monkeypatch.setattr(runtime, "_read_body", read)
-    with pytest.raises(runtime.ComposeRefused, match="clipboard"):
-        _REAL_COMPOSE_INSERT(77, _TEXT, quote_tail="tail")
-    assert "write" not in events and keys == []
-
-
-def test_compose_insert_restores_only_after_the_paste_settles(monkeypatch):
-    # the text shows on the third read: the restore comes after that read
+def test_compose_insert_polls_until_the_paste_settles(monkeypatch):
+    # the text shows on the fourth read: the call reads until then and returns
     events, _, _ = _compose_rig(
         monkeypatch, ["tail", "tail", "tail", f"{_TEXT}\ntail", f"{_TEXT}\ntail"]
     )
     _REAL_COMPOSE_INSERT(77, _TEXT, quote_tail="tail")
     assert events.count("read") >= 4
-    assert events.index("restore") > [i for i, e in enumerate(events) if e == "read"][3]
-    # never shown: the restore runs after the bound, and the call refuses
-    events, _, _ = _compose_rig(monkeypatch, ["old"])
+    # never shown: the call refuses after the bound
+    _compose_rig(monkeypatch, ["old"])
     with pytest.raises(runtime.ComposeRefused, match="confirmation"):
         _REAL_COMPOSE_INSERT(77, _TEXT, quote_tail="tail")
     assert runtime._PASTE_SETTLE_S == 1.0
-    assert "restore" in events
 
 
 def test_compose_insert_does_not_settle_on_an_unchanged_body(monkeypatch):
@@ -1338,13 +1275,13 @@ def test_compose_insert_does_not_settle_when_the_old_body_does_not_follow_the_te
 ):
     # phase-close review CR-01: the reply already starts with the text (a signature
     # with the same first words). "Starts with the text and changed" then held with no
-    # paste, the clipboard was restored, and reply_all would send
+    # paste, and reply_all would send
     events, _, _ = _compose_rig(monkeypatch, [before, after], complete=complete)
     with pytest.raises(runtime.ComposeRefused, match="did not appear"):
         _REAL_COMPOSE_INSERT(
             77, _TEXT, quote_tail="tail", rollback=lambda: events.append("rollback")
         )
-    assert events.index("rollback") < events.index("restore")
+    assert events.count("rollback") == 1
 
 
 def test_compose_insert_settles_on_a_signature_that_starts_with_the_text(monkeypatch):
@@ -1375,16 +1312,6 @@ def test_prepended_compares_every_mark_for_a_text_without_letters_or_digits():
     assert not runtime._prepended(old.replace(" ", "  "), thumb, old)
     assert not runtime._prepended(old, thumb, old[:-4])
     assert not runtime._prepended("tail", "   ", "tail")  # nothing to look for
-
-
-def test_snapshot_incomplete_refuses_and_an_empty_pasteboard_is_complete():
-    require = runtime._require_complete_snapshot
-    require([{"t": b"x"}], 0, 1)
-    require([], 0, 0)  # emptied pasteboard: no items and no types
-    with pytest.raises(runtime.ComposeRefused, match="clipboard"):
-        require([{"t": b"x"}], 1, 2)  # one unreadable type
-    with pytest.raises(runtime.ComposeRefused, match="clipboard"):
-        require([], 0, 3)  # types present, no items
 
 
 class _FakeAx:
@@ -1841,28 +1768,12 @@ def test_compose_insert_refuses_a_tail_with_no_letter_or_digit_before_any_write(
     assert events == [] and keys == []
 
 
-# --- the clipboard guard and the real _Clipboard -------------------------------------
+# --- the rollback after a raise, and the real _Clipboard ------------------------------
 
 
-def test_compose_insert_refuses_a_copy_made_while_the_snapshot_was_read(monkeypatch):
-    # the change count is taken BEFORE the snapshot, so a copy during it is caught
-    events, clip, keys = _compose_rig(monkeypatch, ["x"])
-    real_snapshot = clip.snapshot
-
-    def snapshot():
-        out = real_snapshot()
-        clip.count += 1  # the user copies while the snapshot finishes
-        return out
-
-    monkeypatch.setattr(clip, "snapshot", snapshot)
-    with pytest.raises(runtime.ComposeRefused, match="clipboard"):
-        _REAL_COMPOSE_INSERT(77, _TEXT, quote_tail="tail")
-    assert "write" not in events and keys == []
-
-
-def test_compose_insert_rolls_back_before_the_restore_when_a_step_raises(monkeypatch):
-    # an exception after the write (a failed key post) rolls the reply back FIRST
-    events, clip, keys = _compose_rig(monkeypatch, ["old"])
+def test_compose_insert_rolls_back_once_when_a_step_raises(monkeypatch):
+    # an exception after the write (a failed key post) rolls the reply back once
+    events, _, _ = _compose_rig(monkeypatch, ["old"])
     monkeypatch.setattr(
         runtime, "_post_cmd_key", lambda *a: (_ for _ in ()).throw(OSError("boom"))
     )
@@ -1870,7 +1781,7 @@ def test_compose_insert_rolls_back_before_the_restore_when_a_step_raises(monkeyp
         _REAL_COMPOSE_INSERT(
             77, _TEXT, quote_tail="tail", rollback=lambda: events.append("rollback")
         )
-    assert events.index("rollback") < events.index("restore")
+    assert events.count("rollback") == 1
 
 
 class _Data:
@@ -1882,10 +1793,6 @@ class _Data:
     @staticmethod
     def data():
         return _Data()
-
-    @staticmethod
-    def dataWithBytes_length_(raw, length):
-        return _Data(bytes(raw[:length]))
 
     def __bytes__(self):
         return self.raw
@@ -1904,12 +1811,6 @@ class _PbItem:
     def init(self):
         return self
 
-    def types(self):
-        return list(self.data)
-
-    def dataForType_(self, t):
-        return self.data[t]
-
     def setData_forType_(self, d, t):
         self.data[t] = d
 
@@ -1920,16 +1821,8 @@ class _PbItem:
 class _Pb:
     """A fake general pasteboard that records clearContents / writeObjects order."""
 
-    def __init__(self, items, types_=None):
-        self.items, self.calls, self._types = items, [], types_
-
-    def pasteboardItems(self):
-        return self.items
-
-    def types(self):
-        if self._types is not None:
-            return self._types
-        return [t for i in self.items for t in i.data]
+    def __init__(self, items):
+        self.items, self.calls = items, []
 
     def clearContents(self):
         self.calls.append("clear")
@@ -1953,28 +1846,6 @@ def _real_clipboard(monkeypatch, pb):
     return clip
 
 
-def _held(pb):
-    return [{t: bytes(d) for t, d in i.data.items()} for i in pb.items]
-
-
-def test_real_clipboard_round_trip_restores_every_item_and_type(monkeypatch):
-    pb = _Pb(
-        [
-            _PbItem(
-                {"public.utf8-plain-text": _Data(b"a"), "public.html": _Data(b"<b>")}
-            ),
-            _PbItem({"com.example.one": _Data(b"\x00\x01")}),
-        ]
-    )
-    clip = _real_clipboard(monkeypatch, pb)
-    snap = clip.snapshot()
-    assert snap == _held(pb)
-    clip.write_text("reply")
-    clip.restore(snap)
-    assert _held(pb) == snap  # item- and type-equal
-    assert pb.calls == ["clear", "write", "clear", "write"]  # clear before every write
-
-
 def test_real_clipboard_marks_the_borrowed_item_transient_and_concealed(monkeypatch):
     pb = _Pb([])
     clip = _real_clipboard(monkeypatch, pb)
@@ -1983,26 +1854,3 @@ def test_real_clipboard_marks_the_borrowed_item_transient_and_concealed(monkeypa
     assert set(item.data) == {"public.utf8-plain-text", *runtime._TRANSIENT_TYPES}
     assert bytes(item.data["public.utf8-plain-text"]) == b"Hi"
     assert pb.calls == ["clear", "write"]
-
-
-def test_real_clipboard_snapshot_refuses_a_type_that_returns_no_data(monkeypatch):
-    pb = _Pb([_PbItem({"public.utf8-plain-text": _Data(b"x"), "com.x": None})])
-    with pytest.raises(runtime.ComposeRefused, match="clipboard"):
-        _real_clipboard(monkeypatch, pb).snapshot()
-
-
-def test_real_clipboard_snapshot_refuses_types_with_no_items(monkeypatch):
-    pb = _Pb([], types_=["public.utf8-plain-text"])
-    with pytest.raises(runtime.ComposeRefused, match="clipboard"):
-        _real_clipboard(monkeypatch, pb).snapshot()
-
-
-def test_real_clipboard_restores_an_empty_pasteboard_by_clearing_only(monkeypatch):
-    pb = _Pb([])
-    clip = _real_clipboard(monkeypatch, pb)
-    snap = clip.snapshot()
-    assert snap == []  # no items and no types: complete
-    clip.write_text("reply")
-    pb.calls.clear()
-    clip.restore(snap)
-    assert pb.calls == ["clear"] and pb.items == []
