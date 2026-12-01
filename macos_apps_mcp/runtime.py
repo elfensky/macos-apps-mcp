@@ -718,7 +718,10 @@ _TRANSIENT_TYPES = (
 # least twice that. Calculated, not run.
 _PASTE_SETTLE_S = 1.0
 _FOCUS_WAIT_S = 3.0  # a fresh reply's body takes AX focus late (untested bound)
-_ACTIVATE_WAIT_S = 0.4
+# the bound of the poll for a late activation (facts 4f): not measured, the default of
+# D6 of Phase 05.12. Calculated, not run.
+_ACTIVATE_WAIT_S = 2.0
+_ACTIVATE_POLL_S = 0.05
 _SELECT_ALL_WAIT_S = 0.2
 # shortcut: the AX walk of the sitting stops after 400 nodes, so on a much longer
 # original the read is incomplete and the quote check refuses ("too long to check",
@@ -919,19 +922,39 @@ def _window_held(window_id: int) -> bool:
     return _mail_active(_mail_pid()) and _window_index(window_id) == 1
 
 
+# #607: the two refusal texts of the window check. Each names the half that failed.
+_DIRECTIVE = (
+    "Ask the user not to use the Mac while a reply runs, then run the call again"
+)
+_WINDOW_NOT_ACTIVE = (
+    "window check: Mail did not become the active app in time, so the text was not "
+    f"inserted. {_DIRECTIVE}"
+)
+_WINDOW_NOT_FRONT = (
+    "window check: Mail is the active app but the reply window is not Mail's front "
+    f"window, so the text was not inserted. {_DIRECTIVE}"
+)
+
+
 def _hold_window(window_id: int) -> None:
     """Facts 4e `Activation`: Mail is active and the reply window is at index 1, else
-    activate Mail, put the window at index 1 and check again. The window is named by its
-    id (never by title, never by `window 1`); a reply can open BEHIND another window."""
+    activate Mail ONCE, put the window at index 1, then poll only AXFrontmost (an
+    Accessibility read, no Apple Event) every 50 ms for at most ``_ACTIVATE_WAIT_S``
+    until Mail is active, and read the window index once. A refusal names the half that
+    failed. The window is named by its id (never by title, never by `window 1`); a reply
+    can open BEHIND another window. A second activation would take the focus from a
+    person who types in another app."""
     if _window_held(window_id):
         return
     run_osascript(_ACTIVATE_WINDOW, str(window_id), timeout=_COMPOSE_OSA_TIMEOUT)
-    time.sleep(_ACTIVATE_WAIT_S)
-    if not _window_held(window_id):
-        raise ComposeRefused(
-            "window check: the reply window is not Mail's front window, so the text "
-            "was not inserted"
-        )
+    pid = _mail_pid()
+    t0 = time.monotonic()
+    while not _mail_active(pid):
+        if time.monotonic() - t0 >= _ACTIVATE_WAIT_S:
+            raise ComposeRefused(_WINDOW_NOT_ACTIVE)
+        time.sleep(_ACTIVATE_POLL_S)
+    if _window_index(window_id) != 1:
+        raise ComposeRefused(_WINDOW_NOT_FRONT)
 
 
 def _window_number(win) -> int | None:
