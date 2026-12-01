@@ -1215,8 +1215,10 @@ def compose_insert(
     ``replace_all`` first selects the whole body (a reply with no quote). Otherwise
     ``quote_tail`` (the last words of the original) must follow the text, else the
     call refuses: an unknown tail refuses before any write. ``rollback`` is called once
-    when the paste did not settle or a step after the write raised, so the reply that
-    can still get a late Cmd-V does not stay. ``tool`` is the tool whose
+    when the paste did not settle or a step from the write to the settle check raised,
+    so the reply that can still get a late Cmd-V does not stay. A refusal before the
+    write or by the confirmation after a settled paste does not call it: the caller
+    discards on every raise (``_ReplyFlow.refusal``). ``tool`` is the tool whose
     refusal this is (``mail_reply`` or ``reply_all``): the refusal names it, so the
     advice to retry with ``include_quote=False`` points at the tool the model called.
     ``signature`` is the signature that Mail put into this reply, used only to count the
