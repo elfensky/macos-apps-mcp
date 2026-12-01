@@ -1165,6 +1165,7 @@ def test_compose_insert_seam_takes_no_target_app():
         "quote_tail",
         "rollback",
         "tool",
+        "signature",
     }
     assert not any(w in p for p in params for w in ("app", "pid", "bundle"))
     assert runtime._MAIL_EXECUTABLE.endswith(b"/Mail.app/Contents/MacOS/Mail")
@@ -1768,6 +1769,67 @@ def test_confirm_still_refuses_a_tail_that_is_not_there(monkeypatch):
     monkeypatch.setattr(runtime, "_ax_lib", _FakeAx(attrs, {}).lib)
     with pytest.raises(runtime.ComposeRefused, match="quote of the original"):
         runtime._confirm("web", _TEXT, False, "see example.com.")
+
+
+_CR_TAIL = "Kind regards, Bob"  # the original's last words, also the signature's
+
+
+def _cr_confirm(monkeypatch, body, signature, complete=True):
+    monkeypatch.setattr(runtime, "_read_body", lambda el: (body, complete))
+    runtime._confirm("web", _TEXT, False, _CR_TAIL, "mail_reply", signature)
+
+
+@pytest.mark.parametrize(
+    "rest, signature, passes",
+    [
+        # the signature holds the tail, no quote: refuse (the defect)
+        (f"\n{_CR_TAIL}", _CR_TAIL, False),
+        # the signature holds the tail and the quote is present: pass, either order
+        (f"\n{_CR_TAIL}\nquote {_CR_TAIL}", _CR_TAIL, True),
+        (f"\nquote {_CR_TAIL}\n{_CR_TAIL}", _CR_TAIL, True),
+        # a signature without the tail
+        ("\nquote " + _CR_TAIL, "Sent from my phone", True),
+        ("\nnothing of it", "Sent from my phone", False),
+        # the signature did not read: the old check (the recorded residual, D7)
+        ("\nquote " + _CR_TAIL, "", True),
+        (f"\n{_CR_TAIL}", "", True),
+        # a one-word original whose word is in the signature
+        ("\nregards", "regards", False),
+    ],
+)
+def test_confirm_count_rule(monkeypatch, rest, signature, passes):
+    tail = "regards" if rest == "\nregards" else _CR_TAIL
+    monkeypatch.setattr(runtime, "_read_body", lambda el: (f"{_TEXT}{rest}", True))
+    args = ("web", _TEXT, False, tail, "mail_reply", signature)
+    if passes:
+        runtime._confirm(*args)
+    else:
+        with pytest.raises(runtime.ComposeRefused, match="quote of the original"):
+            runtime._confirm(*args)
+
+
+def test_confirm_count_rule_one_word_original_passes_with_the_quote(monkeypatch):
+    monkeypatch.setattr(
+        runtime, "_read_body", lambda el: (f"{_TEXT}\nregards\nregards", True)
+    )
+    runtime._confirm("web", _TEXT, False, "regards", "mail_reply", "regards")
+
+
+def test_confirm_count_rule_keeps_both_refusal_texts(monkeypatch):
+    with pytest.raises(runtime.ComposeRefused, match="quote of the original"):
+        _cr_confirm(monkeypatch, f"{_TEXT}\n{_CR_TAIL}", _CR_TAIL)
+    with pytest.raises(runtime.ComposeRefused, match="too long to check") as exc:
+        _cr_confirm(monkeypatch, f"{_TEXT}\n{_CR_TAIL}", _CR_TAIL, complete=False)
+    assert "Kind" not in str(exc.value)  # the signature text is never in a refusal
+
+
+def test_compose_insert_count_rule_passes_the_signature_to_confirm(monkeypatch):
+    seen = []
+    monkeypatch.setattr(runtime, "_confirm", lambda *a: seen.append(a[-1]))
+    for kw in ({"signature": "sig"}, {}):
+        _compose_rig(monkeypatch, ["tail", "tail", f"{_TEXT}\ntail"])
+        _REAL_COMPOSE_INSERT(77, _TEXT, quote_tail="tail", **kw)
+    assert seen == ["sig", ""]
 
 
 def test_compose_insert_refuses_a_tail_with_no_letter_or_digit_before_any_write(

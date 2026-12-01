@@ -1466,6 +1466,7 @@ def open_reply_with_text(
                 quote_tail=tail,
                 rollback=flow.discard,
                 tool=tool,
+                signature=flow.signature,
             )
         except Exception as exc:
             raise flow.refusal(exc) from exc
