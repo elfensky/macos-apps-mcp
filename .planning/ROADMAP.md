@@ -626,7 +626,7 @@ Device-dependent Notes and draft changes retain their recorded probe prerequisit
 Bugs precede features (owner, 2026-10-11). The adversarial review of PR #566 found the first three; the owner put them in one phase before Phase 05.10 (2026-11-05). The codebase review of 2026-11-06 found #572 to #581; the owner added them to this phase (2026-11-06). The device run of the same day found #585, which joins the phase under the same rule. The 05.2-20 device sitting of 2026-11-19 found #607, which joins the phase under the same rule. The phase-close code review of Phase 05.2 (2026-11-19) found #609, #610 and #611, which join the phase under the same rule.
 **Requirements**: FIX-27, FIX-28, FIX-29, FIX-30, FIX-31, FIX-32, FIX-33, FIX-34, FIX-35, FIX-36 (#626; #568, GHSA-7772-4pjg-72m4, GHSA-xjgg-xphw-h6fp, #585, #607, #609, #610, #611, #581, #632 without a requirement id yet; the bugs #572 to #580 were implemented in PR #584)
 **Depends on:** Phase 05.6
-**Plans:** 9/12 plans executed (02 to 06 and 11 are merged; 07 and 12 are on draft PR #660; their requirements complete at the acceptance sitting). Plan 01 ran in reduced form on 2026-11-21 (M6 and M9; PR #642). Plan 07 built #607 and #609; its FIX-33 design for #610 stopped. Plan 12 (gap) builds the owner decision of 2026-12-01 on #610. Before these plans: The ten review issues (#572 to #581) are implemented in [PR #584](https://github.com/elfensky/macos-apps-mcp/pull/584), merged 2026-11-06, without a GSD plan: one delegate for each package, integrated in one PR. #572 and #581 stay open for their remaining parts. #568 and the two advisories remain to plan. That PR lists the device checks for the Mail and EventKit changes.
+**Plans:** 10/12 plans executed (02 to 07, 11 and 12 are merged, 07 and 12 through PR #660; 08 is done in the two temporary private forks, one draft pull request each, 2026-12-08; their requirements complete at the acceptance sitting and the release). Plan 01 ran in reduced form on 2026-11-21 (M6 and M9; PR #642). Plan 07 built #607 and #609; its FIX-33 design for #610 stopped. Plan 12 (gap) builds the owner decision of 2026-12-01 on #610. Before these plans: The ten review issues (#572 to #581) are implemented in [PR #584](https://github.com/elfensky/macos-apps-mcp/pull/584), merged 2026-11-06, without a GSD plan: one delegate for each package, integrated in one PR. #572 and #581 stay open for their remaining parts. #568 and the two advisories remain to plan. That PR lists the device checks for the Mail and EventKit changes.
 
 Plans:
 **Wave 1** *(parallel: no shared source file)*
@@ -643,7 +643,7 @@ Plans:
 
 **Wave 3** *(blocked on Wave 2)*
 - [x] 05.12-12-PLAN.md — gap, FIX-33: the reply insert never restores the clipboard (#610, owner decision 2026-12-01)
-- [ ] 05.12-08-PLAN.md — FIX-28, FIX-29: the two private advisories, fixed in their temporary private forks
+- [x] 05.12-08-PLAN.md — FIX-28, FIX-29: the two private advisories, fixed in their temporary private forks
 
 **Wave 4** *(blocked on Wave 3)*
 - [ ] 05.12-09-PLAN.md — Signed builds and acceptance sitting 2 (M10 to M19, the open-app checks; owner, 75 to 90 min); issues close on evidence
@@ -759,7 +759,7 @@ Plan summaries record implemented work; they do not prove current-build acceptan
 | 05.4. Migration — mcp 2 and fastmcp 4 (INSERTED) | 2/2 | Complete    | 2026-11-06 |
 | 05.2. Bug Fixes — every open bug before Phase 6 (INSERTED) | 20/20 | Complete    | 2026-11-19 |
 | 05.6. Bug Fixes — Notes write safety, system folders, #497, #471, #521, #540, #556 (INSERTED) | 4/4 planned implementations | In progress; remaining bugs and acceptance open | - |
-| 05.12. Bug Fixes — the app after an upgrade, advisories, review defects (INSERTED) | 9/12; PR #584 merged without a plan | In progress; #568, the two advisories and #585 open; #572 and #581 open for their remaining parts | - |
+| 05.12. Bug Fixes — the app after an upgrade, advisories, review defects (INSERTED) | 10/12; PR #584 merged without a plan | In progress; #568, the two advisories and #585 open; #572 and #581 open for their remaining parts | - |
 | 05.10. Tool surface — rubric, verb_noun, error codes (INSERTED) | 0/TBD | Not started | - |
 | 05.3. Feedback — problem reports (INSERTED) | 0/TBD | Not started | - |
 | 05.11. Paged reads — cursor (INSERTED) | 0/TBD | Not started | - |
