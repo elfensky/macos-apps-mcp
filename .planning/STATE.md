@@ -4,16 +4,16 @@ milestone: v0.11.0
 current_phase: "05.12"
 current_phase_name: "Bug fixes — the app after an upgrade (#568) and two private advisories, and the 2026-11-06 review defects (#572–#581)"
 status: executing
-stopped_at: "Phase 05.12: 9 of 12 plans are executed (01 in reduced form; 02 to 06 and 11 merged; 07 and 12 on draft PR 660). Phase 05.6: plan 06 is done in reduced form. Owner decisions of 2026-11-21: the two sittings are reduced to unattended probes (M6, M9, Notes probe 1, Drafts probe 6); activation timing counts as fine until a bug report; device runs go unattended on scratch data, and a real send goes only between the owner's own addresses. The facts are on develop (PR 642). Owner decision of 2026-12-01: the reply insert never restores the clipboard (issue 610, gap plan 12); it replaces the 2026-11-21 decision that issue 610 leaves the phase. Next: review and merge PR 660 (plans 07 and 12); issue 632 is not planned yet; the code plans for issues 500 and 521 from the 05.6-06 verdicts. Then the private lane (plan 08), the acceptance run on a signed build (plan 09, with M14 to M16) and the release (plan 10). Issues 611, 568, 585, 581, 626, 607, 609 and 610 stay open until that acceptance. Open for the owner: the CodeQL default setup (PR 617 is closed; the default setup is still configured), the three UI-review items of the Health page, the page-key rotation (T-05.2-22), the Dependabot PRs 644 and 648. The installed app is release 0.16.1; develop is ahead of it."
-last_updated: "2026-12-01T13:37:49.633Z"
+stopped_at: "Phase 05.12: 10 of 12 plans are executed (01 in reduced form; 02 to 07, 11 and 12 merged, 07 and 12 through PR 660; plan 08 done on 2026-12-08: one draft pull request in each temporary private fork, details in the private notes). Phase 05.6: plan 06 is done in reduced form. Next: the acceptance run on a signed build (plan 09: build 2 holds both private fixes; M10 to M19, with the private M19 steps), then the advisory merges and the release (plan 10). Issue 632 is not planned yet; the code plans for issues 500 and 521 from the 05.6-06 verdicts. Issues 611, 568, 585, 581, 626, 607, 609 and 610 stay open until that acceptance. Open for the owner: the CodeQL default setup (PR 617 is closed; the default setup is still configured), the three UI-review items of the Health page, the page-key rotation (T-05.2-22), the Dependabot PRs 644 and 661. The installed app is release 0.16.1; develop is ahead of it."
+last_updated: "2026-12-08T18:30:00.000Z"
 state_head: 3cc6ed4a60859fb74d82bb010820c9eb0d9bd323
 progress:
   total_phases: 21
   completed_phases: 11
   total_plans: 112
-  completed_plans: 108
-last_activity: 2026-12-01
-last_activity_desc: "Gap plan 05.12-12 (issue 610, owner decision 2026-12-01): the reply insert never restores the clipboard; 3 commits on draft PR 660; 9 of 12 plans executed in Phase 05.12."
+  completed_plans: 110
+last_activity: 2026-12-08
+last_activity_desc: "Plan 05.12-08: the two private advisories are fixed in their temporary private forks, one draft pull request each; 10 of 12 plans executed in Phase 05.12."
 ---
 
 # Project State
@@ -37,7 +37,7 @@ Discovery follow-up: 3475 default tests passed; independent review repeated 64 f
 The November 1 incident did not occur on MCP 2. The clipboard observation of #543 is #589 (FIX-26) in Phase 05.2.
 [Installed evidence](overnight/2026-11-04-installed-acceptance.md) separates each completed check from remaining acceptance.
 
-Progress: 107 of 111 plan files have completion summaries. The roadmap records eleven phase closures.
+Progress: 110 of 112 plan files have completion summaries. The roadmap records eleven phase closures.
 Their verification fingerprints are stale against current source. These counts do not establish current-build acceptance.
 
 ## Performance Metrics
@@ -270,5 +270,5 @@ Items acknowledged and deferred at milestone close, most recent first:
 ## Session Continuity
 
 Last session: 2026-12-01
-Stopped at: Phase 05.12: 9 of 12 plans are executed (01 in reduced form; 02 to 06 and 11 merged; 07 and 12 on draft PR 660). Phase 05.6: plan 06 is done in reduced form. Owner decisions of 2026-11-21: the two sittings are reduced to unattended probes (M6, M9, Notes probe 1, Drafts probe 6); activation timing counts as fine until a bug report; device runs go unattended on scratch data, and a real send goes only between the owner's own addresses. The facts are on develop (PR 642). Owner decision of 2026-12-01: the reply insert never restores the clipboard (issue 610, gap plan 12); it replaces the 2026-11-21 decision that issue 610 leaves the phase. Next: review and merge PR 660 (plans 07 and 12); issue 632 is not planned yet; the code plans for issues 500 and 521 from the 05.6-06 verdicts. Then the private lane (plan 08), the acceptance run on a signed build (plan 09, with M14 to M16) and the release (plan 10). Issues 611, 568, 585, 581, 626, 607, 609 and 610 stay open until that acceptance. Open for the owner: the CodeQL default setup (PR 617 is closed; the default setup is still configured), the three UI-review items of the Health page, the page-key rotation (T-05.2-22), the Dependabot PRs 644 and 648. The installed app is release 0.16.1; develop is ahead of it.
+Stopped at: Phase 05.12: 10 of 12 plans are executed (01 in reduced form; 02 to 07, 11 and 12 merged, 07 and 12 through PR 660; plan 08 done on 2026-12-08: one draft pull request in each temporary private fork, details in the private notes). Phase 05.6: plan 06 is done in reduced form. Next: the acceptance run on a signed build (plan 09: build 2 holds both private fixes; M10 to M19, with the private M19 steps), then the advisory merges and the release (plan 10). Issue 632 is not planned yet; the code plans for issues 500 and 521 from the 05.6-06 verdicts. Issues 611, 568, 585, 581, 626, 607, 609 and 610 stay open until that acceptance. Open for the owner: the CodeQL default setup (PR 617 is closed; the default setup is still configured), the three UI-review items of the Health page, the page-key rotation (T-05.2-22), the Dependabot PRs 644 and 661. The installed app is release 0.16.1; develop is ahead of it.
 Resume file: .planning/phases/05.12-bug-fixes-the-app-after-an-upgrade-568-and-two-private-advis/05.12-12-SUMMARY.md
