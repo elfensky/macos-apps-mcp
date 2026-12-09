@@ -655,8 +655,17 @@ Plans:
 ### Phase 05.13: VM acceptance harness — the release checks run unattended in a macOS VM (INSERTED)
 
 **Goal**: The device acceptance of a release runs unattended in a clone of a granted macOS VM, with no owner look and no owner hand step per run (owner, 2026-12-09: "CI/CD/testing should be automatable"). One command on mini2023 (`scripts/vm_acceptance.py`) clones the golden VM `mcp-golden`, puts the builds in place, runs the checks of plan 05.12-09 (M10 to M17, M19 and the five open-app checks) as machine reads (`pytest -m vm`), writes that plan's 14 result lines plus JUnit XML and screenshots, and deletes the clone. A missing grant, a dead VM or a broken fixture fails the run as a harness error, never as a passed check. No mail leaves the VM, and the VM holds no real account. The owner sets the golden image up once (about 20 minutes); after that the image is frozen, backed up and moved forward by script. The checks are durable regression tests, so each later release runs them unchanged, and `docs/RELEASING.md` gets the run as a step. Design: `.planning/design/2026-12-09-vm-acceptance-harness.md` (approved 2026-12-09); council: PR 664; spike 012: PR 666.
-**Requirements**: TBD (planned from the design of 2026-12-09)
+**Requirements**: ACC-01, ACC-02, ACC-03, ACC-04, ACC-05, ACC-06, ACC-07
 **Depends on:** Phase 05.12 plans 01 to 08 (the builds under test) and spike 012. Plan 05.12-09 resumes through this phase, then plan 05.12-10; Phase 05.12 stays open until then (design 2026-12-09).
+**Success Criteria** (what must be TRUE):
+
+  1. `mcp-golden` holds everything a run needs (the test mail server with no relay host, Mail with the seeded originals, the first-run state of Photos, Music and Contacts, Gatekeeper on, the previous release, the driver's grants) after one owner sitting, reads 12 of 12 grants, and has a backup export (ACC-01).
+  2. One command on mini2023 runs the acceptance of two builds in a clone of `mcp-golden` with no owner look or hand step, and writes the 14 result lines of plan 05.12-09, a `harness:` line, JUnit XML and screenshots; the clone is deleted (ACC-02).
+  3. A missing grant, a dead VM or a broken fixture ends the run with `harness: error: <reason>`, never with a `passed` line; each refusal check has a positive control (ACC-02, ACC-04).
+  4. Every look and hand step of the plan 05.12-09 sheet is a machine read or a scripted action in the VM: the probe is a kept helper, and `deploy.py` logs the opened page path without its query (ACC-03, ACC-04).
+  5. The private checks run from the private folder against the same clone and leave one word in the record (ACC-05).
+  6. No mail leaves the VM, no record or screenshot holds the page key, an address, a home path or a private advisory detail (ACC-06).
+  7. `docs/RELEASING.md` names the harness run as a release step, and the owner's Mac gets only the read-only smoke (ACC-07).
 **Plans:** 0 plans
 
 Plans:

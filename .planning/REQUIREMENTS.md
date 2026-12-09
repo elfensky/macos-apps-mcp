@@ -85,6 +85,18 @@ The ten review bugs #572 to #581 were implemented before it in PR #584, without 
 - [ ] **FIX-35**: The open guard gaps of #581 are closed: the script compile check and the timeout tripwires cover every script in the package, no test asserts a dead constant, a real send in the integration suite needs its opt-in, the default suite creates no real `EKEventStore`, and the tool layer has a dispatch test over `registry.TOOLS`. Parts that PR #584 already closed are confirmed, not redone.
 - [ ] **FIX-36**: The read path of the reply sweep is bounded on crafted mail: a long run of combining characters cannot make the text normalization take quadratic time, an oversized header block or stored message is not parsed, and a parser error of one row stays `unproven` for that row only. Each bound has a timed test, and the verdict of the sweep does not change for mail that Mail itself wrote (#626).
 
+### Release acceptance — Phase 05.13
+
+ACC-01 to ACC-07 come from the approved design of the VM acceptance harness (2026-12-09).
+
+- [ ] **ACC-01**: The golden VM image `mcp-golden` on mini2023 is set up in one owner sitting of about 20 minutes and then kept by script: a localhost-only test mail server (postfix with no relay host, an IMAP store, one test account and a signature identity), Mail with the seeded `.eml` originals and the quote setting on, Photos, Music and Contacts past their first run, the device suite's test calendar and reminder list, Gatekeeper on, automatic updates off, the previous release installed, a separate driver identity with its own grants, a grants check of 12 of 12 and a backup export. Moving the old build forward is a maintenance run with no clicks.
+- [ ] **ACC-02**: One command (`scripts/vm_acceptance.py`) runs a release candidate's acceptance unattended: it checks the builds and the host, clones `mcp-golden`, starts the clone with a window and a shared staging folder, fails the run as a harness error when `doctor()` does not read 12 of 12 within 60 s, runs `pytest -m vm` with JUnit XML, writes `vm-results.md` (the 14 result lines of plan 05.12-09, the build stamps, the times and a `harness:` line), and deletes the clone unless kept.
+- [ ] **ACC-03**: The machine reads that replace the owner's looks exist as kept code: the Phase 05.12 probe is a kept helper that runs as the installed bundle (AX reads, clipboard hashes, Drafts rows, a bounded stop of Mail, key events), and `deploy.py` logs the path of the page it opens, never the query.
+- [ ] **ACC-04**: The checks M10 to M17 and the five open-app checks of plan 05.12-09 are `vm`-marked device tests that skip unless the runner sets `MACOS_APPS_VM=1`; each refusal check has a positive control in the same run, and a missing grant or a broken fixture is a harness error, never a pass.
+- [ ] **ACC-05**: The private checks (M19) run from a private runner in the private folder against the same clone; `vm-results.md` holds one word for them, and their steps and evidence stay in the private folder.
+- [ ] **ACC-06**: No run sends mail off the VM, reads the dashboard page key or writes an address, a home path or a private advisory detail into a record: postfix has no relay host (asserted at each run start), screenshots show no URL query, and every record line passes the probe's `say()` filter.
+- [ ] **ACC-07**: `docs/RELEASING.md` runs the harness as a release step before each release, and on the owner's Mac a deploy is followed only by the read-only smoke (build stamp, `doctor()`, `pytest -m device` without writes).
+
 ### MCP migration — Phase 05.4
 
 - [x] **MIG-01**: MCP 2 and FastMCP 4 use public transport APIs while preserving capability gates, audit identity, protocol eras, notices and streamed notifications. Interrupted tools receive an uncertain-outcome warning without replay. The local hop has no read deadline. Transport regressions and both bundle slices pass. Installed-daemon, native, physical Intel and signed, notarized build checks complete the migration (#470). The public release follows the Phase 05.2 reply acceptance (owner, 2026-11-06).
@@ -270,6 +282,13 @@ Which phases cover which requirements. Updated during roadmap creation.
 | FIX-34 | Phase 05.12 | Pending |
 | FIX-35 | Phase 05.12 | Pending |
 | FIX-36 | Phase 05.12 | Pending |
+| ACC-01 | Phase 05.13 | Pending |
+| ACC-02 | Phase 05.13 | Pending |
+| ACC-03 | Phase 05.13 | Pending |
+| ACC-04 | Phase 05.13 | Pending |
+| ACC-05 | Phase 05.13 | Pending |
+| ACC-06 | Phase 05.13 | Pending |
+| ACC-07 | Phase 05.13 | Pending |
 | MIG-01 | Phase 05.4 | Complete (2026-11-06): #550, #561; signed and notarized builds on arm64 and physical Intel; installed device suite and real-frontend restart and outage passed |
 | DIST-01 | Phase 6 | Complete |
 | DIST-02 | Phase 6 | Complete |
@@ -280,11 +299,11 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 **Coverage:**
 
-- v1 requirements: 79 total
-- Mapped to phases: 79
+- v1 requirements: 86 total
+- Mapped to phases: 86
 - Unmapped: 0 ✓
 
-**Phase totals:** Phase 1: 10 · Phase 2: 3 · Phase 02.1: 4 · Phase 3: 11 · Phase 03.1: 6 · Phase 4: 6 · Phase 04.1: 4 · Phase 5: 2 · Phase 05.1: 3 · Phase 05.4: 1 · Phase 05.2: 6 · Phase 05.6: 7 · Phase 05.12: 10 · Phase 6: 6
+**Phase totals:** Phase 1: 10 · Phase 2: 3 · Phase 02.1: 4 · Phase 3: 11 · Phase 03.1: 6 · Phase 4: 6 · Phase 04.1: 4 · Phase 5: 2 · Phase 05.1: 3 · Phase 05.4: 1 · Phase 05.2: 6 · Phase 05.6: 7 · Phase 05.12: 10 · Phase 05.13: 7 · Phase 6: 6
 
 **Open issues with no requirement:** #180 is a convention decision, recorded in PROJECT.md Key Decisions; #101, #102 and #103 are Out of Scope.
 
