@@ -1,19 +1,19 @@
 ---
 gsd_state_version: "1.0"
 milestone: v0.11.0
-current_phase: "05.12"
-current_phase_name: "Bug fixes — the app after an upgrade (#568) and two private advisories, and the 2026-11-06 review defects (#572–#581)"
+current_phase: "05.13"
+current_phase_name: VM acceptance harness
 status: executing
-stopped_at: "Phase 05.12: 10 of 12 plans are executed (01 in reduced form; 02 to 07, 11 and 12 merged; 08 done on 2026-12-08). Plan 09 is PAUSED (owner, 2026-12-09): Task 1 is done (build 1 d76e2d6 and build 2, both signed and smoke-tested; the gate on the merged tree and the store audit of develop's tip are green); the owner sitting stopped after the scripted steps of M10, M13 and the two first-open checks, because the owner wants no looks and no hand steps. A council (Opus, Mistral Large 4, Gemini 4 Neon) chose option D and the owner adopted it: one machine-read harness, run unattended in an Apple Silicon macOS VM for each release, and only a read-only smoke on the owner's Mac (05.12-09-COUNCIL-2026-12-09.md). The spike ran on mini2023, not Bragi, and validated it (spike 012, PR 666: grants survive a VM clone and a new build). The harness design is approved (.planning/design/2026-12-09-vm-acceptance-harness.md, PR 667). Phase 05.13 (the VM acceptance harness) is inserted after 05.12 and planned: 8 plans in 5 waves, none executed. Next: /gsd-execute-phase 05.13, starting with plan 05.13-01 (the AX and key proof and a rehearsal in a clone, then the one-time image sitting, owner, about 20 minutes, the only owner step); plan 09 resumes through that harness, then plan 10 (advisory merges, release). Issue 632 is not planned yet; the code plans for issues 500 and 521 from the 05.6-06 verdicts. Issues 611, 568, 585, 581, 626, 607, 609 and 610 stay open. Open for the owner: the CodeQL default setup (PR 617 is closed; the default setup is still configured), the three UI-review items of the Health page, the page-key rotation (T-05.2-22), the Dependabot PRs 644 and 661. The installed app is build 1 (d76e2d6, signed, not notarized); release 0.16.1 is kept for rollback."
-last_updated: "2026-12-09T14:04:18.672Z"
-state_head: c807c32d144c025557c33ed623dc62abd6057e53
+stopped_at: "Phase 05.13: 1 of 8 plans is merged (plan 03, PR 670: the open log). Plan 01 Tasks 1 and 2 are done in draft PR 672 (branch feat/vm-golden-image): the Tart and ssh helpers, the image script, the fixtures and the AX proof. The rehearsal in a disposable clone passed (setup twice with no change the second time, 0 prompt lines, image-check ok, the two deliveries and the bounce), and the D-60 proof passed as the installed bundle (ax: trusted=yes read=match, key: changed=yes). Four probe-review rounds fixed every finding; the final re-check reads safe for the sitting (05.13-POSTMERGE-REVIEW.md). mcp-golden is unchanged. Next: the one owner sitting (plan 01 Task 3, about 20 minutes on mini2023); ask Andrei first with the plan's first message, then Task 4 lands the PR, then wave 2 (plans 02 and 04). Plans 02 and 04 to 08 need the granted image. Issue 671 (a suspected stale EventKit store) is filed and not planned. Phase 05.12 plan 09 stays paused until the harness runs; plan 10 follows. Issues 611, 568, 585, 581, 626, 607, 609, 610 and 632 stay open. Open for the owner: the CodeQL default setup, the three UI-review items of the Health page, the page-key rotation (T-05.2-22), the Dependabot PRs 644 and 661. The installed app is build 1 (d76e2d6, signed, not notarized); release 0.16.1 is kept for rollback."
+last_updated: "2026-12-09T22:43:48.136Z"
+state_head: 27457747c6981d7b2c0860f66c666e2183068440
 progress:
   total_phases: 22
   completed_phases: 11
   total_plans: 120
-  completed_plans: 110
-last_activity: 2026-12-09
-last_activity_desc: "Phase 05.13 (the VM acceptance harness) is inserted after Phase 05.12 and planned: 8 plans."
+  completed_plans: 111
+last_activity: 2026-12-10
+last_activity_desc: "Phase 05.13: plan 03 merged; plan 01 rehearsal and D-60 proof passed, the owner sitting is next."
 ---
 
 # Project State
@@ -23,13 +23,13 @@ last_activity_desc: "Phase 05.13 (the VM acceptance harness) is inserted after P
 See: [PROJECT.md](PROJECT.md) (updated 2026-11-04)
 
 **Core value:** Safe writes are the goal. Current audit persistence is best effort; recovery applies to selected Mail operations.
-**Current focus:** Phase 05.12 — Bug fixes — the app after an upgrade and two private advisories
+**Current focus:** Phase 05.13 — VM acceptance harness
 
 ## Current Position
 
-Phase: 05.12 (Bug fixes — the app after an upgrade (#568) and two private advisories, and the 2026-11-06 review defects (#572–#581)) — EXECUTING
+Phase: 05.13 (VM acceptance harness) — EXECUTING
 Plans: 05.6-01/02/03/04 are merged after review and green CI. Plan 05 is implemented and awaits device acceptance; plan 06 (the owner probe sitting) ran unattended in reduced form on 2026-11-21. Phase 05.4 is complete (2026-11-06).
-Status: Executing Phase 05.12
+Status: Executing Phase 05.13
 Phase 05.2 is complete (2026-11-19, verification passed). 20 of 20 plans executed. The 05.2-20 sitting (build 13417ee, 2026-11-19) passed: `drafts_copy` `none` on the original that ends with an inline image, Drafts clean at +2 and +15 min; #348, #516 and #589 are closed. G-05.2-5 and G-05.2-6 are closed by the owner's answers, without device evidence (05.2-20-SUMMARY.md). The window-check refusal seen at the sitting is #607.
 Migration verification: 3097 tests passed on Python 3.14; 105 integration tests deselected; lint and formatting passed.
 Both signed bundle slices passed import, stream, entitlement, and runtime checks. Signed arm64 installation, bounded reads, one Mail recovery route, and a 6.087-second tool call passed at 7bc8607. [Notarization and physical Intel installation](overnight/2026-11-04-notarization-intel-acceptance.md) passed at the same runtime source. On build 3dd93b2, the read-only device suite passed (19 passed, 0 failed), and a real frontend survived a daemon restart and an outage ([05.4 UAT](phases/05.4-mcp-2-fastmcp-4-migration/05.4-UAT.md)).
@@ -271,5 +271,5 @@ Items acknowledged and deferred at milestone close, most recent first:
 ## Session Continuity
 
 Last session: 2026-12-09
-Stopped at: Phase 05.12: 10 of 12 plans are executed (01 in reduced form; 02 to 07, 11 and 12 merged; 08 done on 2026-12-08). Plan 09 is PAUSED (owner, 2026-12-09): Task 1 is done (build 1 d76e2d6 and build 2, both signed and smoke-tested; the gate on the merged tree and the store audit of develop's tip are green); the owner sitting stopped after the scripted steps of M10, M13 and the two first-open checks, because the owner wants no looks and no hand steps. A council (Opus, Mistral Large 4, Gemini 4 Neon) chose option D and the owner adopted it: one machine-read harness, run unattended in an Apple Silicon macOS VM for each release, and only a read-only smoke on the owner's Mac (05.12-09-COUNCIL-2026-12-09.md). The spike ran on mini2023, not Bragi, and validated it (spike 012, PR 666: grants survive a VM clone and a new build). The harness design is approved (.planning/design/2026-12-09-vm-acceptance-harness.md, PR 667). Phase 05.13 (the VM acceptance harness) is inserted after 05.12 and planned: 8 plans in 5 waves, none executed. Next: /gsd-execute-phase 05.13, starting with plan 05.13-01 (the AX and key proof and a rehearsal in a clone, then the one-time image sitting, owner, about 20 minutes, the only owner step); plan 09 resumes through that harness, then plan 10 (advisory merges, release). Issue 632 is not planned yet; the code plans for issues 500 and 521 from the 05.6-06 verdicts. Issues 611, 568, 585, 581, 626, 607, 609 and 610 stay open. Open for the owner: the CodeQL default setup (PR 617 is closed; the default setup is still configured), the three UI-review items of the Health page, the page-key rotation (T-05.2-22), the Dependabot PRs 644 and 661. The installed app is build 1 (d76e2d6, signed, not notarized); release 0.16.1 is kept for rollback.
-Resume file: .planning/phases/05.12-bug-fixes-the-app-after-an-upgrade-568-and-two-private-advis/05.12-09-COUNCIL-2026-12-09.md
+Stopped at: Phase 05.13: 1 of 8 plans is merged (plan 03, PR 670: the open log). Plan 01 Tasks 1 and 2 are done in draft PR 672 (branch feat/vm-golden-image): the Tart and ssh helpers, the image script, the fixtures and the AX proof. The rehearsal in a disposable clone passed (setup twice with no change the second time, 0 prompt lines, image-check ok, the two deliveries and the bounce), and the D-60 proof passed as the installed bundle (ax: trusted=yes read=match, key: changed=yes). Four probe-review rounds fixed every finding; the final re-check reads safe for the sitting (05.13-POSTMERGE-REVIEW.md). mcp-golden is unchanged. Next: the one owner sitting (plan 01 Task 3, about 20 minutes on mini2023); ask Andrei first with the plan's first message, then Task 4 lands the PR, then wave 2 (plans 02 and 04). Plans 02 and 04 to 08 need the granted image. Issue 671 (a suspected stale EventKit store) is filed and not planned. Phase 05.12 plan 09 stays paused until the harness runs; plan 10 follows. Issues 611, 568, 585, 581, 626, 607, 609, 610 and 632 stay open. Open for the owner: the CodeQL default setup, the three UI-review items of the Health page, the page-key rotation (T-05.2-22), the Dependabot PRs 644 and 661. The installed app is build 1 (d76e2d6, signed, not notarized); release 0.16.1 is kept for rollback.
+Resume file: .planning/phases/05.13-vm-acceptance-harness-the-release-checks-run-unattended-in-a/05.13-01-PLAN.md
