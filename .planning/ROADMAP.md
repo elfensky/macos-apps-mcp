@@ -104,6 +104,7 @@ Execution follows the dependency order below, rather than numeric phase identifi
 - [x] **Phase 05.2: Bug fixes — every open bug before Phase 6 (#455, #399, #348)** (INSERTED) - The open bugs (#455, #399, #348, #464, #516) are fixed before Phase 6 (completed 2026-11-19)
 - [ ] **Phase 05.6: Bug fixes — Notes write safety and system folders in any language (#500, #501, #497, #471, #521, #540, #556)** (INSERTED) - A Notes write keeps the note's content or refuses first; system folders are found in any language; the Adapters page shows live grants on macOS 27; the `.app` carries every bundled licence notice; `delete_draft` acts on one mailbox by id; the state folder is private to its account
 - [ ] **Phase 05.12: Bug fixes — the app after an upgrade (#568) and two private advisories, and the 2026-11-06 review defects (#572–#581)** (INSERTED) - Opening the app after an upgrade starts the new daemon; the private advisories GHSA-7772-4pjg-72m4 and GHSA-xjgg-xphw-h6fp are fixed; the ten defects of the 2026-11-06 codebase review are fixed
+- [ ] **Phase 05.13: VM acceptance harness — the release checks run unattended in a macOS VM** (INSERTED) - One command runs the device acceptance of a release in a clone of a granted macOS VM, with no owner look and no owner hand step per run; plan 05.12-09 and the 0.16.2 release run through it
 - [ ] **Phase 05.10: Tool surface — parameter descriptions, verb_noun names, merged duplicates and error codes (#514, #502)** (INSERTED) - Every tool explains its parameters and names its alternative; names follow `verb_noun`; duplicates merge inside one tier; every error starts with its kind; release 0.17.0
 - [ ] **Phase 05.3: Feedback — problem reports and improvement suggestions (#465)** (INSERTED) - A failing server leads the person to one redacted report, sent with their own click
 - [ ] **Phase 05.11: Paged reads — a cursor bound to the query (#508)** (INSERTED) - A capped read continues with a stateless cursor; a cursor from another query is refused
@@ -650,6 +651,16 @@ Plans:
 
 **Wave 5** *(blocked on Wave 4)*
 - [ ] 05.12-10-PLAN.md — Advisory merges, the patch release, the installed and proven app, the advisories published
+
+### Phase 05.13: VM acceptance harness — the release checks run unattended in a macOS VM (INSERTED)
+
+**Goal**: The device acceptance of a release runs unattended in a clone of a granted macOS VM, with no owner look and no owner hand step per run (owner, 2026-12-09: "CI/CD/testing should be automatable"). One command on mini2023 (`scripts/vm_acceptance.py`) clones the golden VM `mcp-golden`, puts the builds in place, runs the checks of plan 05.12-09 (M10 to M17, M19 and the five open-app checks) as machine reads (`pytest -m vm`), writes that plan's 14 result lines plus JUnit XML and screenshots, and deletes the clone. A missing grant, a dead VM or a broken fixture fails the run as a harness error, never as a passed check. No mail leaves the VM, and the VM holds no real account. The owner sets the golden image up once (about 20 minutes); after that the image is frozen, backed up and moved forward by script. The checks are durable regression tests, so each later release runs them unchanged, and `docs/RELEASING.md` gets the run as a step. Design: `.planning/design/2026-12-09-vm-acceptance-harness.md` (approved 2026-12-09); council: PR 664; spike 012: PR 666.
+**Requirements**: TBD (planned from the design of 2026-12-09)
+**Depends on:** Phase 05.12 plans 01 to 08 (the builds under test) and spike 012. Plan 05.12-09 resumes through this phase, then plan 05.12-10; Phase 05.12 stays open until then (design 2026-12-09).
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (run /gsd-plan-phase 05.13 to break down)
 
 ### Phase 05.10: Tool surface — parameter descriptions, verb_noun names, merged duplicates and error codes (#514, #502) (INSERTED)
 

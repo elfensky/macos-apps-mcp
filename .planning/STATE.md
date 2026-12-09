@@ -5,15 +5,15 @@ current_phase: "05.12"
 current_phase_name: "Bug fixes — the app after an upgrade (#568) and two private advisories, and the 2026-11-06 review defects (#572–#581)"
 status: executing
 stopped_at: "Phase 05.12: 10 of 12 plans are executed (01 in reduced form; 02 to 07, 11 and 12 merged; 08 done on 2026-12-08). Plan 09 is PAUSED (owner, 2026-12-09): Task 1 is done (build 1 d76e2d6 and build 2, both signed and smoke-tested; the gate on the merged tree and the store audit of develop's tip are green); the owner sitting stopped after the scripted steps of M10, M13 and the two first-open checks, because the owner wants no looks and no hand steps. A council (Opus, Mistral Large 4, Gemini 4 Neon) chose option D and the owner adopted it: one machine-read harness, run unattended in an Apple Silicon macOS VM for each release, and only a read-only smoke on the owner's Mac (05.12-09-COUNCIL-2026-12-09.md). The spike ran on mini2023, not Bragi, and validated it (spike 012, PR 666: grants survive a VM clone and a new build). The harness design is approved (.planning/design/2026-12-09-vm-acceptance-harness.md, PR 667). Next: insert a phase for the harness after 05.12 (/gsd-insert-phase), plan it with --prd and that design, then the one-time image sitting (owner, about 20 minutes); plan 09 resumes through that harness, then plan 10 (advisory merges, release). Issue 632 is not planned yet; the code plans for issues 500 and 521 from the 05.6-06 verdicts. Issues 611, 568, 585, 581, 626, 607, 609 and 610 stay open. Open for the owner: the CodeQL default setup (PR 617 is closed; the default setup is still configured), the three UI-review items of the Health page, the page-key rotation (T-05.2-22), the Dependabot PRs 644 and 661. The installed app is build 1 (d76e2d6, signed, not notarized); release 0.16.1 is kept for rollback."
-last_updated: "2026-12-09T14:40:00.000Z"
-state_head: 3cc6ed4a60859fb74d82bb010820c9eb0d9bd323
+last_updated: "2026-12-09T14:04:18.672Z"
+state_head: c807c32d144c025557c33ed623dc62abd6057e53
 progress:
-  total_phases: 21
+  total_phases: 22
   completed_phases: 11
   total_plans: 112
   completed_plans: 110
 last_activity: 2026-12-09
-last_activity_desc: "Spike 012 validated the VM route on mini2023 (PR 666); the VM acceptance harness design is approved (PR 667)."
+last_activity_desc: "Phase 05.13 (the VM acceptance harness) is inserted after Phase 05.12."
 ---
 
 # Project State
@@ -258,6 +258,7 @@ Recent decisions affecting current work:
 - Phase 05.12 scope extended: #585 (each AppleScript Mail tool fails while Mail.app is closed) joins the phase under the bugs-before-features rule (2026-11-06)
 - Phase 05.4 completed: verification passed; the device read suite and a real-frontend restart and outage passed on build 3dd93b2 (2026-11-06)
 - Phase 05.2 scope extended: #589 (the clipboard refusal text, from #543) joins the phase as FIX-26 (owner, 2026-11-06)
+- Phase 05.13 inserted after Phase 05.12: VM acceptance harness — the release checks run unattended in a macOS VM (design 2026-12-09, council PR 664, spike 012 PR 666; plan 05.12-09 and the 0.16.2 release run through it)
 
 ## Deferred Items
 
