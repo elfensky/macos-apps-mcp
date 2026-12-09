@@ -4,7 +4,7 @@ milestone: v0.11.0
 current_phase: "05.12"
 current_phase_name: "Bug fixes — the app after an upgrade (#568) and two private advisories, and the 2026-11-06 review defects (#572–#581)"
 status: executing
-stopped_at: "Phase 05.12: 10 of 12 plans are executed (01 in reduced form; 02 to 07, 11 and 12 merged, 07 and 12 through PR 660; plan 08 done on 2026-12-08: one draft pull request in each temporary private fork, details in the private notes). Phase 05.6: plan 06 is done in reduced form. Next: the acceptance run on a signed build (plan 09: build 2 holds both private fixes; M10 to M19, with the private M19 steps), then the advisory merges and the release (plan 10). Issue 632 is not planned yet; the code plans for issues 500 and 521 from the 05.6-06 verdicts. Issues 611, 568, 585, 581, 626, 607, 609 and 610 stay open until that acceptance. Open for the owner: the CodeQL default setup (PR 617 is closed; the default setup is still configured), the three UI-review items of the Health page, the page-key rotation (T-05.2-22), the Dependabot PRs 644 and 661. The installed app is release 0.16.1; develop is ahead of it."
+stopped_at: "Phase 05.12: 10 of 12 plans are executed (01 in reduced form; 02 to 07, 11 and 12 merged; 08 done on 2026-12-08). Plan 09 is PAUSED (owner, 2026-12-09): Task 1 is done (build 1 d76e2d6 and build 2, both signed and smoke-tested; the gate on the merged tree and the store audit of develop's tip are green); the owner sitting stopped after the scripted steps of M10, M13 and the two first-open checks, because the owner wants no looks and no hand steps. A council (Opus, Mistral Large 4, Gemini 4 Neon) chose option D and the owner adopted it: one machine-read harness, run unattended in an Apple Silicon macOS VM for each release, and only a read-only smoke on the owner's Mac (05.12-09-COUNCIL-2026-12-09.md). Next: a spike on Bragi that proves the grants survive a new build inside a VM, then a phase for the harness; plan 09 resumes through that harness, then plan 10 (advisory merges, release). Issue 632 is not planned yet; the code plans for issues 500 and 521 from the 05.6-06 verdicts. Issues 611, 568, 585, 581, 626, 607, 609 and 610 stay open. Open for the owner: the CodeQL default setup (PR 617 is closed; the default setup is still configured), the three UI-review items of the Health page, the page-key rotation (T-05.2-22), the Dependabot PRs 644 and 661. The installed app is build 1 (d76e2d6, signed, not notarized); release 0.16.1 is kept for rollback."
 last_updated: "2026-12-08T18:30:00.000Z"
 state_head: 3cc6ed4a60859fb74d82bb010820c9eb0d9bd323
 progress:
@@ -12,8 +12,8 @@ progress:
   completed_phases: 11
   total_plans: 112
   completed_plans: 110
-last_activity: 2026-12-08
-last_activity_desc: "Plan 05.12-08: the two private advisories are fixed in their temporary private forks, one draft pull request each; 10 of 12 plans executed in Phase 05.12."
+last_activity: 2026-12-09
+last_activity_desc: "Plan 05.12-09 paused after Task 1 and part of the sitting; council option D adopted (a machine-read harness in a macOS VM)."
 ---
 
 # Project State
@@ -269,6 +269,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-01
-Stopped at: Phase 05.12: 10 of 12 plans are executed (01 in reduced form; 02 to 07, 11 and 12 merged, 07 and 12 through PR 660; plan 08 done on 2026-12-08: one draft pull request in each temporary private fork, details in the private notes). Phase 05.6: plan 06 is done in reduced form. Next: the acceptance run on a signed build (plan 09: build 2 holds both private fixes; M10 to M19, with the private M19 steps), then the advisory merges and the release (plan 10). Issue 632 is not planned yet; the code plans for issues 500 and 521 from the 05.6-06 verdicts. Issues 611, 568, 585, 581, 626, 607, 609 and 610 stay open until that acceptance. Open for the owner: the CodeQL default setup (PR 617 is closed; the default setup is still configured), the three UI-review items of the Health page, the page-key rotation (T-05.2-22), the Dependabot PRs 644 and 661. The installed app is release 0.16.1; develop is ahead of it.
-Resume file: .planning/phases/05.12-bug-fixes-the-app-after-an-upgrade-568-and-two-private-advis/05.12-12-SUMMARY.md
+Last session: 2026-12-09
+Stopped at: Phase 05.12: 10 of 12 plans are executed (01 in reduced form; 02 to 07, 11 and 12 merged; 08 done on 2026-12-08). Plan 09 is PAUSED (owner, 2026-12-09): Task 1 is done (build 1 d76e2d6 and build 2, both signed and smoke-tested; the gate on the merged tree and the store audit of develop's tip are green); the owner sitting stopped after the scripted steps of M10, M13 and the two first-open checks, because the owner wants no looks and no hand steps. A council (Opus, Mistral Large 4, Gemini 4 Neon) chose option D and the owner adopted it: one machine-read harness, run unattended in an Apple Silicon macOS VM for each release, and only a read-only smoke on the owner's Mac (05.12-09-COUNCIL-2026-12-09.md). Next: a spike on Bragi that proves the grants survive a new build inside a VM, then a phase for the harness; plan 09 resumes through that harness, then plan 10 (advisory merges, release). Issue 632 is not planned yet; the code plans for issues 500 and 521 from the 05.6-06 verdicts. Issues 611, 568, 585, 581, 626, 607, 609 and 610 stay open. Open for the owner: the CodeQL default setup (PR 617 is closed; the default setup is still configured), the three UI-review items of the Health page, the page-key rotation (T-05.2-22), the Dependabot PRs 644 and 661. The installed app is build 1 (d76e2d6, signed, not notarized); release 0.16.1 is kept for rollback.
+Resume file: .planning/phases/05.12-bug-fixes-the-app-after-an-upgrade-568-and-two-private-advis/05.12-09-COUNCIL-2026-12-09.md
