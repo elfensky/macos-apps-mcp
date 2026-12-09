@@ -1,0 +1,4 @@
+# Made-up test data for a VM with no network reach (Phase 05.13, D-25).
+# user:password:uid:gid::home. `vm_golden.py setup` fills the three tokens from the guest.
+test@vm.test:{PLAIN}vm-test-account-1:{{UID}}:{{GID}}::{{HOME}}/Maildir-test
+sig@vm.test:{PLAIN}vm-test-account-2:{{UID}}:{{GID}}::{{HOME}}/Maildir-sig
