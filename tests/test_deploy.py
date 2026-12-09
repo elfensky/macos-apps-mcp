@@ -495,6 +495,45 @@ def test_open_alerts_the_dashboard_refusal_and_a_missing_browser(opened, monkeyp
     assert "k" * 43 not in opened["alerts"][-1]  # the key never reaches a dialog
 
 
+def _last_open_line():
+    return deploy._OPEN_LOG.read_text().splitlines()[-1]
+
+
+def test_open_log_first_open_logs_health(opened):
+    opened["state"]["status"] = "not-registered"
+    deploy.launch()
+    assert _last_open_line().endswith(" dashboard opened /health")
+
+
+def test_open_log_later_open_logs_root(opened):
+    deploy.launch()
+    assert _last_open_line().endswith(" dashboard opened /")
+
+
+def test_open_log_holds_no_query_and_no_key(opened):
+    deploy._OPEN_LOG.unlink(missing_ok=True)
+    opened["state"]["status"] = "not-registered"
+    deploy.launch()
+    deploy.launch()
+    text = deploy._OPEN_LOG.read_text()
+    assert len(text.splitlines()) == 2
+    assert "?" not in text and "k" + "=" not in text
+    assert deploy.dashboard_key() not in text
+
+
+def test_open_log_browser_refused_logs_not_opened(opened, monkeypatch):
+    monkeypatch.setattr(webbrowser.MacOSXOSAScript, "open", lambda *a, **kw: False)
+    with pytest.raises(SystemExit) as e:  # launch() turns its NativeError into this
+        deploy.launch()
+    assert e.value.code == 1 and "No browser opened" in opened["alerts"][-1]
+    assert _last_open_line().endswith(" dashboard not opened /")
+
+
+def test_open_log_unwritable_path_does_not_raise(tmp_path, monkeypatch):
+    monkeypatch.setattr(deploy, "_OPEN_LOG", tmp_path)  # a directory: open() fails
+    assert deploy._note_open("/", True) is None
+
+
 def test_launch_restarts_nothing_when_the_daemon_identity_is_the_bundles(opened):
     deploy.launch()
     assert opened["kicks"] == 0 and opened["state"]["dialogs"] == 0
