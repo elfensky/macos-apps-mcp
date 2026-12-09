@@ -215,6 +215,7 @@ def _isolated_state(tmp_path_factory):
     mp.setattr(deploy, "_DASHBOARD_KEY_FILE", state_home / "daemon" / "dashboard_key")
     mp.setattr(deploy, "_CLI_LINK", state_home / "bin" / "macos-apps-mcp")
     mp.setattr(deploy, "_SETUP_PENDING_FILE", state_home / "setup_pending")
+    mp.setattr(deploy, "_OPEN_LOG", state_home / "open.log")
     # socket_path() creates this folder when the override above is removed
     mp.setattr(daemon, "_DEFAULT_SOCKET_DIR", state_home / "default-daemon")
     tcc_user = state_home / "absent-tcc-user" / "TCC.db"

@@ -19,6 +19,7 @@ import tempfile
 import time
 import webbrowser
 from collections.abc import Iterable
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .errors import NativeError
@@ -33,6 +34,8 @@ _CLI_LINK = Path.home() / ".local/bin/macos-apps-mcp"
 # Present from a first open's registration until its dialog pass ends: a first open
 # that failed half-way runs again. Tests patch the constant (tests/conftest.py).
 _SETUP_PENDING_FILE = Path.home() / ".local/state/macos-apps-mcp/setup_pending"
+# One line per open of the app. Tests patch the constant.
+_OPEN_LOG = Path.home() / ".local/state/macos-apps-mcp/open.log"
 _TCC_DB = Path.home() / "Library/Application Support/com.apple.TCC/TCC.db"
 # FDA (kTCCServiceSystemPolicyAllFiles) rows live in the SYSTEM db, not the user one
 # (#123 — found during #71 acceptance: FDA granted + functional, yet invisible here).
@@ -459,6 +462,20 @@ def _link_cli(app: Path) -> str:
     return f"CLI: {link} -> {target}{hint}"
 
 
+def _note_open(path: str, opened: bool) -> None:
+    """One line in the open log: the UTC time, whether a browser opened the dashboard,
+    and the page PATH. The path only, because the URL query holds the page key (D-54).
+    Never raises: a log must not stop the dashboard."""
+    # shortcut: an unbounded append of one short line per open; rotate it if opens
+    # ever number in the thousands.
+    stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    line = f"{stamp} dashboard {'opened' if opened else 'not opened'} {path}\n"
+    with contextlib.suppress(OSError):
+        _OPEN_LOG.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with _OPEN_LOG.open("a") as f:
+            f.write(line)
+
+
 def _alert(message: str) -> None:
     """A dialog, for a start that has no Terminal to print to. The text travels as an
     argument, never spliced into the AppleScript source."""
@@ -517,7 +534,10 @@ def launch() -> None:
             else:  # returns at once when the daemon is this app's own
                 _wait_for_daemon(mine)
             _link_cli(app)
-            if not dashboard(["health"] if first else []):
+            page = ["health"] if first else []
+            opened = dashboard(page)
+            _note_open("/" + page[0] if page else "/", opened)
+            if not opened:
                 raise NativeError(
                     "No browser opened the dashboard. Run `macos-apps-mcp dashboard` "
                     "in Terminal to get its link."
