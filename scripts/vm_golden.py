@@ -23,6 +23,7 @@ import os
 import plistlib
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -84,6 +85,28 @@ POSTFIX = {
 }
 LOOPBACK = ("127.0.0.1", "[::1]", "::1", "localhost")
 AUTOMATION_TARGETS = ("System Events", "Finder", "Safari", "Mail", "TextEdit")
+TARGET_IDS = {
+    "System Events": "com.apple.systemevents",
+    "Finder": "com.apple.finder",
+    "Safari": "com.apple.Safari",
+    "Mail": "com.apple.mail",
+    "TextEdit": "com.apple.TextEdit",
+    "Calendar": "com.apple.iCal",
+}
+# Needs System Events Automation AND Accessibility: an AX attribute read of a process.
+ROUTE_PROOF = (
+    'tell application id "com.apple.systemevents" to tell process "Finder" '
+    'to get value of attribute "AXRole"'
+)
+ORIGINAL_ID = "vmtest-original-1@vm.test"
+SIGNATURE_ID = "vmtest-signature-1@vm.test"
+PROOF_SRC = (
+    Path(__file__).resolve().parents[1]
+    / ".planning/phases"
+    / "05.13-vm-acceptance-harness-the-release-checks-run-unattended-in-a"
+    / "05.13-proto/ax_key_proof.py"
+)
+BACKUP_NAME = re.compile(r"mcp-golden-[0-9]{8}-[0-9]{6}\.tvm")
 FIRST_RUN_APPS = (
     ("Photos", "com.apple.Photos"),
     ("Music", "com.apple.Music"),
@@ -144,9 +167,37 @@ def postfix_problem(relayhost: str, transport: str, listeners: list[str]) -> str
         return "postfix has a relayhost"
     if not transport.startswith("error:"):
         return "postfix default_transport does not start with error:"
+    if not listeners:
+        return "postfix has no listener on port 25"
     for item in listeners:
         if item.rsplit(":", 1)[0] not in LOOPBACK:
             return "postfix port 25 listens on a non-loopback address"
+    return None
+
+
+def dovecot_problem(listeners: list[str]) -> str | None:
+    """Why IMAP could be reached from outside the VM, or None (D-25)."""
+    if not listeners:
+        return "dovecot has no listener on port 143"
+    if any(x.rsplit(":", 1)[0] not in LOOPBACK for x in listeners):
+        return "dovecot listens on a non-loopback address"
+    return None
+
+
+def manifest_missing(have: dict, keys: tuple[str, ...]) -> list[str]:
+    """Keys the manifest lacks. A False or 0 value counts as set."""
+    return [k for k in keys if have.get(k) is None or have.get(k) == ""]
+
+
+def quote_values(was, now):
+    """The (on, off) values of the quote key from the diff, or None when unknown.
+
+    A bool is on when it is not off (a fresh Mail holds no key, so `was` is None).
+    """
+    if isinstance(now, bool):
+        return (not now, now)
+    if isinstance(now, int) and isinstance(was, int):
+        return (was, now)
     return None
 
 
@@ -184,11 +235,11 @@ def bulk_tar(path: Path, start: int, end: int) -> None:
 
 def prune_backups(folder: Path, keep: int = 2) -> list[str]:
     """Keep the newest `keep` exports (UTC stamp sorts); return removed names."""
-    exports = sorted(folder.glob("mcp-golden-*.tvm"))
+    exports = sorted(p for p in folder.glob("*") if BACKUP_NAME.fullmatch(p.name))
     gone = exports[:-keep] if keep else exports
     for old in gone:
         if old.is_dir():
-            subprocess.run(["rm", "-rf", str(old)], check=True)
+            shutil.rmtree(old)
         else:
             old.unlink()
     return [p.name for p in gone]
@@ -199,7 +250,29 @@ def prompt_count(text: str) -> int | None:
     lines = text.splitlines()
     if not any("com.apple.TCC" in ln or "tccd" in ln for ln in lines):
         return None
-    return sum("AUTHREQ_PROMPTING" in ln for ln in lines)
+    # System tccd logs AUTHREQ_PROMPTING; an Automation prompt is shown by the user
+    # tccd and logged as "Prompting for access to indirect object <target> by <client>"
+    return sum(
+        "AUTHREQ_PROMPTING" in ln or "Prompting for access to indirect object" in ln
+        for ln in lines
+    )
+
+
+def lines_until(text: str, until: str) -> str:
+    """Lines of a compact-style log text stamped up to `until` (YYYY-MM-DD HH:MM:SS)."""
+    return "\n".join(
+        ln for ln in text.splitlines() if not ln[:4].isdigit() or ln[:19] <= until
+    )
+
+
+def automation_requests(text: str, target: str) -> int:
+    """Authorization requests that the target app made for an Apple event (compact
+    style: the process name opens the line). Logged when the event arrives, even while
+    an earlier prompt still holds the queue, so it names the target at once."""
+    return sum(
+        f"{target}[" in ln and "TCCAccessRequestIndirect with pid" in ln
+        for ln in text.splitlines()
+    )
 
 
 def next_text(step: str, route: str = "ssh", calendar: bool = False) -> str:
@@ -238,7 +311,10 @@ def next_text(step: str, route: str = "ssh", calendar: bool = False) -> str:
             "itself; no action."
         )
     if step == "quote-click":
-        return f'please untick, then re-tick "{QUOTE_LABEL}" once'
+        return (
+            f'Mail Settings is open at Composing: please untick "{QUOTE_LABEL}" once '
+            "(untick only; do not tick it again)"
+        )
     raise HarnessError(f"unknown sitting step: {step}")
 
 
@@ -261,15 +337,24 @@ class Guest:
     def __init__(self, dest: str):
         self.dest = dest
 
+    def _read(self, *cmd: str, timeout: int = 60):
+        """A read-only command. An ssh failure (255) is a HarnessError, never a value:
+        a failed read must not look like an empty or missing state (a manifest write
+        would erase the sitting's fields)."""
+        done = vm_tart.sh(self.dest, *cmd, timeout=timeout)
+        if done.returncode == 255:
+            raise HarnessError("the ssh connection to the VM failed")
+        return done
+
     def has(self, path: str) -> bool:
-        return vm_tart.sh(self.dest, "test", "-e", path).returncode == 0
+        return self._read("test", "-e", path).returncode == 0
 
     def text(self, path: str) -> str | None:
-        done = vm_tart.sh(self.dest, "cat", path)
+        done = self._read("cat", path)
         return done.stdout.strip() if done.returncode == 0 else None
 
     def out(self, *cmd: str, timeout: int = 60) -> str | None:
-        done = vm_tart.sh(self.dest, *cmd, timeout=timeout)
+        done = self._read(*cmd, timeout=timeout)
         return done.stdout.strip() if done.returncode == 0 else None
 
     def do(self, *cmd: str, timeout: int = 120) -> str:
@@ -398,7 +483,7 @@ def postfix_plist(apple: bytes) -> str:
 class Step:
     name: str
     check: Callable[[Guest, Ctx], bool]
-    apply: Callable[[Guest, Ctx], None]
+    apply: Callable[[Guest, Ctx], str | None]  # a word replaces `done` in the record
     sitting: bool = False  # needs the owner sitting first
 
 
@@ -504,8 +589,19 @@ def _original_paths(c: Ctx) -> tuple[str, str]:
     )
 
 
+def _has_message(g: Guest, base: str, message_id: str) -> bool:
+    """A message with this Message-ID sits in cur or new, whatever its flags (a flag
+    rename changes the file name, so a name check would seed a duplicate)."""
+    cmd = (
+        f'grep -l -F "{message_id}" "{base}"/cur/* "{base}"/new/* 2>/dev/null | head -1'
+    )
+    return bool(g.out("sh", "-c", cmd))
+
+
 def seed_check(g: Guest, c: Ctx) -> bool:
-    return all(g.has(p) for p in _original_paths(c))
+    return _has_message(g, c.maildir("test"), ORIGINAL_ID) and _has_message(
+        g, c.maildir("sig"), SIGNATURE_ID
+    )
 
 
 def seed_apply(g: Guest, c: Ctx) -> None:
@@ -594,11 +690,12 @@ def calendar_check(g: Guest, c: Ctx) -> bool:
     return g.eventkit(c.home, CALENDAR_CHECK) == "exists"
 
 
-def calendar_apply(g: Guest, c: Ctx) -> None:
+def calendar_apply(g: Guest, c: Ctx) -> str | None:
     if g.eventkit(c.home, CALENDAR_CODE) not in ("created", "exists"):
         c.calendar_needs_driver = True
         g.do("touch", f"{c.home}/acceptance/calendar-needs-driver")
-        operator("calendar: needs the driver")
+        return "needs the driver"  # the record line must not say `done`
+    return None
 
 
 def music_check(g: Guest, c: Ctx) -> bool:
@@ -670,11 +767,18 @@ def setup(g: Guest, c: Ctx, scripted_only: bool = False) -> None:
         if step.check(g, c):
             say(f"{step.name}: kept")
             continue
-        step.apply(g, c)
-        say(f"{step.name}: done")
+        result = step.apply(g, c)
+        say(f"{step.name}: {result or 'done'}")
 
 
 # --- the check -----------------------------------------------------------------------
+
+
+def _listeners(g: Guest, port: int) -> list[str]:
+    """Listeners of a port. `sudo`: postfix and dovecot run as root, and lsof lists
+    only the caller's own processes without it."""
+    text = g.out("sudo", "-n", "lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN")
+    return listeners_of(text or "", port)
 
 
 def check_problems(g: Guest, c: Ctx, scripted_only: bool = False) -> list[str]:
@@ -687,21 +791,18 @@ def check_problems(g: Guest, c: Ctx, scripted_only: bool = False) -> list[str]:
     problem = postfix_problem(
         g.out("/usr/sbin/postconf", "-h", "relayhost") or "",
         g.out("/usr/sbin/postconf", "-h", "default_transport") or "",
-        listeners_of(g.out("lsof", "-nP", "-iTCP:25", "-sTCP:LISTEN") or "", 25),
+        _listeners(g, 25),
     )
     if problem:
         bad.append(problem)
-    mail_listeners = listeners_of(
-        g.out("lsof", "-nP", "-iTCP:143", "-sTCP:LISTEN") or "", 143
-    )
-    if any(x.rsplit(":", 1)[0] not in LOOPBACK for x in mail_listeners):
-        bad.append("dovecot listens on a non-loopback address")
+    problem = dovecot_problem(_listeners(g, 143))
+    if problem:
+        bad.append(problem)
     if scripted_only:
         return bad
     have = read_manifest(g)
-    for key in ("driver", "quote_key", "quote_on", "quote_off", "sitting"):
-        if not have.get(key):
-            bad.append(f"the manifest has no {key}")
+    keys = ("driver", "quote_key", "quote_on", "quote_off", "sitting")
+    bad += [f"the manifest has no {k}" for k in manifest_missing(have, keys)]
     if float(have.get("slow_call_s") or 0) < SLOW_CALL_FLOOR_S:
         bad.append(f"slow_call_s is below {SLOW_CALL_FLOOR_S:g}")
     if have.get("old_build") != (g.text(BUILD_STAMP) or "-"):
@@ -738,22 +839,30 @@ def run_check(g: Guest, c: Ctx, scripted_only: bool = False) -> int:
 def maintain(ops, old_build: Path) -> int:
     """boot, install, setup, check, shutdown, then export (D-22).
 
-    Never an export after a failed check."""
-    ops.boot()
+    The shutdown runs after any failure, a failed boot included. Export only after a
+    passing check and a clean (not forced) shutdown."""
+    ok = False
+    clean = False
     try:
+        ops.boot()
         ops.install(old_build)
         ops.setup()
         ok = ops.check()
     finally:
-        ops.shutdown()
-    if ok:
+        clean = ops.shutdown() is not False
+    if ok and clean:
         ops.backup()
-    return 0 if ok else 1
+    return 0 if ok and clean else 1
 
 
 def stamp_of(app: Path) -> str:
     path = app / "Contents/lib/python3.14/site-packages/macos_apps_mcp/build_stamp"
     return path.read_text().strip() if path.exists() else ""
+
+
+def golden_state() -> str:
+    vms = vm_tart.parse_list(vm_tart.tart("list", "--format", "json").stdout)
+    return next((v for v in vms if v["Name"] == GOLDEN), {}).get("State", "missing")
 
 
 def boot() -> str:
@@ -768,26 +877,48 @@ def boot() -> str:
     return vm_tart.start(GOLDEN, stage)
 
 
-def shutdown(dest: str) -> None:
-    """A clean stop: shutdown in the guest, then wait for the stopped state."""
-    vm_tart.sh(dest, "sudo", "-n", "shutdown", "-h", "now")
+def shutdown(dest: str) -> bool:
+    """A clean stop: shutdown in the guest, then wait for the stopped state.
+
+    Returns False when the VM had to be force-stopped: that is a failure (no export)."""
+    try:
+        done = vm_tart.sh(dest, "sudo", "-n", "shutdown", "-h", "now")
+        code = done.returncode
+    except HarnessError:
+        code = 255  # the connection can hang as the guest goes down
+    if code not in (0, 255):  # 255: the connection closed as the guest went down
+        vm_tart.stop(GOLDEN)
+        return False
     for _ in range(30):
-        vms = vm_tart.parse_list(vm_tart.tart("list", "--format", "json").stdout)
-        if next((v for v in vms if v["Name"] == GOLDEN), {}).get("State") == "stopped":
-            return
+        if golden_state() == "stopped":
+            return True
         time.sleep(3)
-    vm_tart.down(GOLDEN, keep=True)
+    vm_tart.stop(GOLDEN)
+    return False
 
 
 def backup() -> Path:
     root = vm_tart.ACCEPTANCE_ROOT / "golden-backup"
     root.mkdir(parents=True, exist_ok=True)
     out = root / f"{GOLDEN}-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}.tvm"
-    done = vm_tart.tart("export", GOLDEN, str(out), timeout=3600)
-    if done.returncode != 0:
+    try:
+        failed = vm_tart.tart("export", GOLDEN, str(out), timeout=3600).returncode != 0
+    except HarnessError:
+        failed = True
+    if failed:  # a partial export must never count as the newest backup
+        if out.is_dir():
+            shutil.rmtree(out)
+        else:
+            out.unlink(missing_ok=True)
         raise HarnessError("tart export failed")
     prune_backups(root)
     return out
+
+
+def _copy_app(src: Path, dst: Path) -> None:
+    if dst.exists():
+        shutil.rmtree(dst)
+    subprocess.run(["ditto", str(src), str(dst)], check=True)
 
 
 class Ops:
@@ -804,19 +935,36 @@ class Ops:
         self.c = make_ctx(GOLDEN, self.g)
 
     def install(self, app: Path):
+        app = Path(app)
+        if app.suffix != ".app" or not app.stem or not app.is_dir():
+            raise HarnessError("--old-build must name a macos-apps-mcp .app folder")
         want = stamp_of(app)
-        if want and want == (self.g.text(BUILD_STAMP) or ""):
+        g = self.g
+        if want and want == (g.text(BUILD_STAMP) or ""):
             say("old-build: kept")
             return
-        stage = self.c.stage
-        subprocess.run(["rm", "-rf", str(stage / app.name)], check=True)
-        subprocess.run(["ditto", str(app), str(stage / app.name)], check=True)
-        self.g.do("sudo", "-n", "rm", "-rf", vm_tart.APP)
-        self.g.do("ditto", "--noqtn", self.c.share(app.name), vm_tart.APP)
+        staged = self.c.stage / app.name
+        if staged.parent != self.c.stage:
+            raise HarnessError("the staged build must sit in the stage folder")
+        _copy_app(app, staged)
+        # stop the agent first: replacing the app under a running daemon, then opening
+        # it, can reactivate the old process and pass the wait against the old daemon
+        pattern = "[m]acos-apps-mcp.app/Contents/MacOS"
+        stop = (
+            f'launchctl bootout "gui/$(id -u)/{vm_tart.BUNDLE_ID}" 2>/dev/null; '
+            f'pkill -f "{pattern}" 2>/dev/null; sleep 2; ! pgrep -f "{pattern}"'
+        )
+        if g.out("sh", "-c", stop) is None:
+            raise HarnessError("the old daemon did not stop")
+        g.do("sudo", "-n", "rm", "-rf", vm_tart.APP)
+        g.do("ditto", "--noqtn", self.c.share(app.name), vm_tart.APP)
+        bundle = TARGET_IDS["Finder"]
         driver_run(
-            self.g, f'tell application "Finder" to open POSIX file "{vm_tart.APP}"'
+            g, f'tell application id "{bundle}" to open POSIX file "{vm_tart.APP}"'
         )
         vm_tart._wait_daemon(self.dest)
+        if (g.text(BUILD_STAMP) or "") != want:
+            raise HarnessError("the installed build stamp differs after the install")
         say("old-build: done")
 
     def setup(self):
@@ -826,7 +974,14 @@ class Ops:
         return run_check(self.g, self.c) == 0
 
     def shutdown(self):
-        shutdown(self.dest)
+        if golden_state() != "running":
+            return True
+        try:
+            dest = self.dest or vm_tart.dest_of(GOLDEN)
+        except HarnessError:
+            vm_tart.stop(GOLDEN)
+            return False
+        return shutdown(dest)
 
     def backup(self):
         backup()
@@ -835,15 +990,22 @@ class Ops:
 # --- the sitting ---------------------------------------------------------------------
 
 
-def driver_run(g: Guest, script: str, route: str = "ssh", timeout: int = 150) -> tuple:
-    """Run one osascript as the driver. Returns (ok, output-or-error)."""
+def driver_run(
+    g: Guest, script: str, route: str = "ssh", timeout: int = 150, args=()
+) -> tuple:
+    """Run one osascript as the driver. Returns (ok, output-or-error).
+
+    A timeout is a result, not an exception: one unanswered prompt must not stop
+    the loop."""
     if route == "ssh":
-        done = vm_tart.sh(g.dest, "osascript", "-e", script, timeout=timeout)
+        try:
+            done = vm_tart.sh(g.dest, "osascript", "-e", script, *args, timeout=timeout)
+        except HarnessError as exc:
+            return False, str(exc)
         return done.returncode == 0, (done.stdout or done.stderr or "").strip()
     job = "$HOME/acceptance/job"
-    cmd = (
-        f"osascript -e {shlex.quote(script)} > {job}.out 2>&1; echo done > {job}.done\n"
-    )
+    line = shlex.join(["osascript", "-e", script, *args])
+    cmd = f"{line} > {job}.out 2>&1; echo done > {job}.done\n"
     g.do("sh", "-c", f'rm -f "{job}.done"; printf %s "$1" > "{job}.command"', "_", cmd)
     g.do("sh", "-c", f'chmod +x "{job}.command"; open -a Terminal "{job}.command"')
     for _ in range(timeout // 3):
@@ -855,19 +1017,63 @@ def driver_run(g: Guest, script: str, route: str = "ssh", timeout: int = 150) ->
 
 
 def error_kind(text: str) -> str:
+    if "did not finish" in text:
+        return "no answer"
     num = re.search(r"\((-\d{1,6})\)", text)
     return {
         "-1743": "automation",
         "-25211": "accessibility",
         "-1719": "accessibility",
+        "-1712": "no answer",
     }.get(num[1] if num else "", "other")
 
 
+def probe_script() -> str:
+    """The doctor probe: an Apple event that really reaches the app, so macOS asks.
+
+    `name`, `id` and `running` resolve on the host with no Apple event and no TCC
+    check, so they would show no Automation prompt (doctor.py _PROBE)."""
+    from macos_apps_mcp import doctor
+
+    return doctor._PROBE
+
+
+def driver_prompts(g: Guest, route: str, calendar: bool) -> list[str]:
+    """Send one real Apple event per target; return the targets that did not answer."""
+    unanswered = []
+    for target in [*AUTOMATION_TARGETS, *(["Calendar"] if calendar else [])]:
+        operator(f"next: an Allow prompt for {target} appears now")
+        ok, body = driver_run(g, probe_script(), route, args=(TARGET_IDS[target],))
+        if not ok and error_kind(body) in ("automation", "no answer"):
+            unanswered.append(target)
+    say(
+        "driver-targets: all answered"
+        if not unanswered
+        else f"driver-targets: unanswered: {', '.join(unanswered)}"
+    )
+    return unanswered
+
+
+def driver_route(g: Guest, route: str) -> bool:
+    """Prove the route with a read that needs Automation AND Accessibility."""
+    ok, body = driver_run(g, ROUTE_PROOF, route)
+    ok = ok and bool(body)
+    say(
+        f"driver-route: {route} ok"
+        if ok
+        else f"driver-route: {route} failed: {error_kind(body)}"
+    )
+    if ok:
+        write_manifest(g, driver=route)
+    return ok
+
+
 def sitting(
-    step: str, g: Guest, c: Ctx, route: str = "ssh", phase: str = "open"
+    step: str, g: Guest, c: Ctx, route: str = "ssh", phase: str | None = None
 ) -> int:
+    phase = phase or {"driver": "open", "quote": "click"}.get(step, "")
     cal = g.has(f"{c.home}/acceptance/calendar-needs-driver")
-    if step != "driver" or phase == "open":
+    if (step, phase) not in (("driver", "prompts"), ("quote", "manual")):
         operator(f"next: {next_text(step, route, cal)}")
         time.sleep(3)
     if step == "mail":
@@ -875,8 +1081,8 @@ def sitting(
         operator(f"account 2: {SIGNATURE_ADDRESS}, password vm-test-account-2")
         operator("incoming: IMAP 127.0.0.1 port 143, no TLS")
         operator("outgoing: SMTP 127.0.0.1 port 25, no sign-in")
+        g.do("open", "-b", "com.apple.mail")  # Mail first: the clipboard survives it
         g.do("sh", "-c", 'printf %s "$1" | pbcopy', "_", "\n".join(SIGNATURE_TEXT))
-        g.do("open", "-b", "com.apple.mail")
     elif step == "first-run":
         for name, bundle in FIRST_RUN_APPS:
             operator(f"opening {name}")
@@ -887,22 +1093,10 @@ def sitting(
             pane = "x-apple.systempreferences:com.apple.preference.security"
             g.do("open", f"{pane}?Privacy_Accessibility")
             return 0
-        for target in [*AUTOMATION_TARGETS, *(["Calendar"] if cal else [])]:
-            operator(f"next: an Allow prompt for {target} appears now")
-            driver_run(g, f'tell application "{target}" to get name', route)
-        ok, body = driver_run(
-            g, 'tell application "System Events" to get name of first process', route
-        )
-        say(
-            f"driver-route: {route} ok"
-            if ok
-            else f"driver-route: {route} failed: {error_kind(body)}"
-        )
-        if ok:
-            write_manifest(g, driver=route)
-        return 0 if ok else 1
+        unanswered = driver_prompts(g, route, cal)
+        return 0 if driver_route(g, route) and not unanswered else 1
     elif step == "quote":
-        return quote(g, c)
+        return quote(g, c, phase)
     return 0
 
 
@@ -916,66 +1110,114 @@ def _plist_diff(before: str, after: str) -> dict:
     return {k: (a.get(k), v) for k, v in b.items() if a.get(k) != v}
 
 
-CLICK = """
-tell application "System Events" to tell process "Mail"
-  repeat with e in (entire contents of window 1)
-    if role of e is "AXCheckBox" and title of e contains "Quote the text" then
-      click e
-      return "clicked"
-    end if
-  end repeat
-  return "not found"
-end tell
-"""
+def stage_proof(c: Ctx) -> None:
+    c.stage.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(PROOF_SRC, c.stage / "ax_key_proof.py")
 
 
-def quote(g: Guest, c: Ctx) -> int:
-    """Find the quote preference key by a defaults diff and store it (D-46)."""
-    g.do("open", "-b", "com.apple.mail")
-    before = _mail_defaults(g)
-    driver_run(g, 'tell application "Mail" to activate')
-    driver_run(
-        g, 'tell application "System Events" to keystroke "," using command down'
+def run_proof(g: Guest, c: Ctx, sub: str, *args: str) -> str:
+    """Run `ax_key_proof.py <sub>` AS the installed bundle (it holds Accessibility)."""
+    run = f"{c.home}/acceptance/run"
+    proof = f"{c.home}/acceptance/proof"
+    g.do(
+        "sh",
+        "-c",
+        f'mkdir -p "{run}" "{proof}"; cp "{c.share("ax_key_proof.py")}" "{proof}/"; '
+        f'rm -f "{run}/{sub}.txt" "{run}/{sub}.err"',
     )
-    time.sleep(2)
-    driver_run(g, CLICK)
-    time.sleep(2)
+    g.do(
+        *("open", "-g", "-n", "-W", "--stdout", f"{run}/{sub}.txt"),
+        *("--stderr", f"{run}/{sub}.err", "-a", vm_tart.APP),
+        *("--args", "-E", "-s", "-P", f"{proof}/ax_key_proof.py", sub, *args),
+        timeout=120,
+    )
+    return g.text(f"{run}/{sub}.txt") or ""
+
+
+def _finish_quote(g: Guest, c: Ctx) -> int:
+    """Diff Mail's preferences against the snapshot, store the key, write it back."""
+    saved = f"{c.home}/acceptance/quote-before.plist"
+    before = g.text(saved)
+    if before is None:
+        raise HarnessError("no snapshot: run `sitting quote --phase click` first")
     changed = _plist_diff(before, _mail_defaults(g))
-    if not changed:
-        operator(f"next: {next_text('quote-click')}")
-        time.sleep(30)
-        changed = _plist_diff(before, _mail_defaults(g))
-    candidates = {k: v for k, v in changed.items() if "uote" in k or "eply" in k}
-    if len(candidates) != 1:
-        say("quote: no single key found")
+    if len(changed) != 1:
+        say(f"quote: {len(changed)} keys changed, need 1")
+        operator("changed keys: " + ", ".join(sorted(changed)))  # names only
         return 1
-    ((key, (was, now)),) = candidates.items()
-    g.do("osascript", "-e", 'tell application "Mail" to quit')
-    time.sleep(3)
-    kind = "-bool" if isinstance(was, bool) or isinstance(now, bool) else "-int"
-    on = "true" if was in (True, None) and kind == "-bool" else str(was)
-    g.do("defaults", "write", "com.apple.mail", key, kind, on)
-    if g.out("defaults", "read", "com.apple.mail", key) not in ("1", "0"):
-        say("quote: the key did not read back")
+    ((key, (was, now)),) = changed.items()
+    values = quote_values(was, now)
+    if values is None:
+        say("quote: the changed key is not a bool or an int")
+        operator(f"changed key: {key}")
         return 1
+    on, off = values
+    # stored BEFORE Mail quits: a failure below must not lose the key
     write_manifest(
         g,
         quote_key=key,
-        quote_off=str(now),
-        quote_on=str(was),
+        quote_on=on,
+        quote_off=off,
         sitting=datetime.now(UTC).isoformat(),
     )
+    g.out("osascript", "-e", 'tell application id "com.apple.mail" to quit', timeout=90)
+    time.sleep(3)
+    kind, text = (
+        ("-bool", "true" if on else "false")
+        if isinstance(on, bool)
+        else (
+            "-int",
+            str(on),
+        )
+    )
+    g.do("defaults", "write", "com.apple.mail", key, kind, text)
+    if g.out("defaults", "read", "com.apple.mail", key) != str(int(on)):
+        say("quote: the key did not read back")
+        return 1
     say("quote: done")
     return 0
 
 
-def prompts(g: Guest, since: str) -> None:
+def quote(g: Guest, c: Ctx, phase: str = "click") -> int:
+    """Find the quote preference key by a defaults diff and store it (D-46).
+
+    `click`: the installed bundle opens Mail Settings at Composing and presses the
+    checkbox through Accessibility (no driver grant, no owner action). `manual`: the
+    owner has unticked it after a failed click; diff against the same snapshot."""
+    if phase == "manual":
+        return _finish_quote(g, c)
+    saved = f"{c.home}/acceptance/quote-before.plist"
+    stage_proof(c)
+    opened = run_proof(g, c, "mail-quote", "open")
+    if "quote-box: found" not in opened:
+        say("quote: the settings checkbox was not found")
+        operator(f"next: {next_text('quote-click')}")
+        return 1
+    time.sleep(2)
+    # the snapshot is taken with Settings open at Composing: opening it moves keys
+    g.do("defaults", "export", "com.apple.mail", saved)
+    say(run_proof(g, c, "mail-quote", "press").strip() or "quote-click: no output")
+    time.sleep(3)
+    code = _finish_quote(g, c)
+    if code:
+        operator(f"next: {next_text('quote-click')}")
+    return code
+
+
+def prompts(
+    g: Guest, since: str, until: str | None = None, target: str | None = None
+) -> None:
     text = g.out(
         "/usr/bin/log",
         *("show", "--start", since, "--style", "compact"),
         *("--predicate", 'subsystem == "com.apple.TCC"'),
-        timeout=120,
+        timeout=170,
     )
+    if until:  # `log show --end` was seen to pass later lines, so cut here
+        text = lines_until(text or "", until)
+    if target:
+        say(f"driver-prompts: {target} {automation_requests(text or '', target)}")
+        return
     n = prompt_count(text or "")
     say("tcc-prompts: not readable" if n is None else f"tcc-prompts: {n}")
 
@@ -1082,14 +1324,20 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--bulk", type=int, default=BULK_COUNT)
         if name == "prompts":
             p.add_argument("--since", required=True)
+            p.add_argument("--until")
+            p.add_argument("--target", choices=sorted(TARGET_IDS))
         if name == "sitting":
             p.add_argument(
                 "step", choices=["list", "mail", "first-run", "driver", "quote"]
             )
             p.add_argument("--route", choices=["ssh", "terminal"], default="ssh")
-            # driver: `open` shows the pane; `prompts` runs the Automation prompts once
-            # the owner said go (the session waits between the two)
-            p.add_argument("--phase", choices=["open", "prompts"], default="open")
+            # driver: `open` shows the pane, `prompts` runs the Automation prompts once
+            # the owner said go. quote: `click` presses the box through Accessibility as
+            # the bundle, `manual` diffs after the owner unticked it. A session waits
+            # between two phases and relays each `next:` line itself.
+            p.add_argument(
+                "--phase", choices=["open", "prompts", "click", "manual"], default=None
+            )
     p = sub.add_parser("maintain")
     p.add_argument("--old-build", required=True, type=Path)
     args = ap.parse_args(argv)
@@ -1097,9 +1345,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "kit":
             kit()
         elif args.cmd == "boot":
-            vm_tart.sh(boot(), "true")
+            boot()
+            operator("boot: the VM is up; continue with setup, do not run boot again")
         elif args.cmd == "shutdown":
-            shutdown(vm_tart.dest_of(GOLDEN))
+            if not shutdown(vm_tart.dest_of(GOLDEN)):
+                say("shutdown: forced stop")
+                return 1
         elif args.cmd == "backup":
             backup()
         elif args.cmd == "maintain":
@@ -1114,7 +1365,7 @@ def main(argv: list[str] | None = None) -> int:
             elif args.cmd == "calibrate":
                 calibrate(g)
             elif args.cmd == "prompts":
-                prompts(g, args.since)
+                prompts(g, args.since, args.until, args.target)
             elif args.step == "list":
                 for i, s in enumerate(["mail", "first-run", "driver", "quote"], 1):
                     operator(f"{i}. {s}: {next_text(s)}")

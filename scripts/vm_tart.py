@@ -21,6 +21,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -89,13 +90,23 @@ def golden_problem(vms: list[dict]) -> str | None:
     return None
 
 
+CLONE_NAME = re.compile(r"mcp-(run|dev)-[0-9]{8}-[0-9]{6}")
+
+
+def is_clone_name(name: str) -> bool:
+    """The only VM names this module may start or delete (case-sensitive: the volume
+    is not, so `MCP-GOLDEN` must never pass)."""
+    return CLONE_NAME.fullmatch(name) is not None
+
+
 def run_name(now: datetime) -> str:
     return "mcp-run-" + now.strftime("%Y%m%d-%H%M%S")
 
 
 def public_line(text: str) -> str:
     """A record line: a line with an at sign or a home path is withheld."""
-    if "@" in text or any(m in text for m in _HOME_MARKS):
+    private = ("~/", "/private/var/folders", "/var/folders")
+    if "@" in text or any(m in text for m in (*_HOME_MARKS, *private)):
         return WITHHELD
     return text
 
@@ -225,8 +236,8 @@ def start(name: str, share_dir: Path) -> str:
 
 def up(name: str, share_dir: Path, need_manifest: bool = True) -> str:
     """Clone the golden, start it with a window, wait for ssh. Returns the dest."""
-    if name in (GOLDEN, PRE_SITTING):  # D-13
-        raise HarnessError(f"a run never starts {name}")
+    if not is_clone_name(name):  # D-13: never the golden, its rollback or a base image
+        raise HarnessError("a run starts only a clone named mcp-run-* or mcp-dev-*")
     problem = golden_problem(parse_list(tart("list", "--format", "json").stdout))
     if problem:
         raise HarnessError(problem)
@@ -250,9 +261,8 @@ def dest_of(name: str) -> str:
     return f"{GUEST_USER}@{ip}"
 
 
-def down(name: str, keep: bool = False) -> None:
-    if not keep and name in (GOLDEN, PRE_SITTING):
-        raise HarnessError(f"a run never deletes {name}")
+def stop(name: str) -> None:
+    """Stop a VM (a clone, or the golden from `vm_golden.py`) and reap its process."""
     tart("stop", name, "--timeout", "30", timeout=90)
     proc = _PROCS.pop(name, None)
     if proc is not None:
@@ -260,6 +270,15 @@ def down(name: str, keep: bool = False) -> None:
             proc.wait(timeout=60)
         except subprocess.TimeoutExpired:
             proc.kill()
+
+
+def down(name: str, keep: bool = False) -> None:
+    """Stop a clone and delete it. Only names `mcp-run-*` and `mcp-dev-*` pass."""
+    if not is_clone_name(name):
+        raise HarnessError(
+            "a run stops and deletes only a clone named mcp-run-* or mcp-dev-*"
+        )
+    stop(name)
     if not keep:
         tart("delete", name)
 
