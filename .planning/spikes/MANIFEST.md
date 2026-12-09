@@ -67,6 +67,22 @@ server with a Bearer header, a CORS preflight and a POST, and what the daemon se
 - Safari is not supported by the loader: when a loopback fetch fails before the network, the
   loader says so and links to `http://127.0.0.1:47632` (owner, 2026-10-25, after spike 010).
 
+### vm-acceptance
+The device acceptance of a release (plan 05.12-09: the upgrade open, Mail replies, the first
+open) needed the owner's looks and hand steps. The council of 2026-12-09 chose one
+self-observing harness, run unattended in an Apple Silicon macOS VM before each release
+(`05.12-09-COUNCIL-2026-12-09.md`). The spikes prove what a VM keeps and what it can read.
+
+**Requirements:**
+
+- No owner looks and no hand steps per run. One bootstrap per macOS version (the permission
+  prompts in a fresh image) is accepted (council, owner adoption, 2026-12-09).
+- Host: mini2023 (24 GB, the signing key), not Bragi; runs on demand before a release, no
+  GitHub runner (owner, 2026-12-09).
+- Mail in the VM uses a test server account, never a real account; no mail leaves the Mac
+  (council, 2026-12-09).
+- No private advisory build goes into a VM until the harness is proven (spike 012).
+
 ## Spikes
 
 | # | Idea | Name | Type | Validates | Verdict | Tags |
@@ -81,3 +97,4 @@ server with a Bearer header, a CORS preflight and a POST, and what the daemon se
 | 009 | dashboard-loader | loader-chrome-lna | standard | Given a public https page in Chrome 156, when it fetches a loopback mock with a Bearer header and POSTs a form, then Chrome asks once, the mock sees the page Origin and a loopback Host, the page reads the answers, and an unpaired mock stays unreadable | ✓ VALIDATED — 10/10 in Chrome 156, Zen (Firefox 158) the same; one `loopback-network` prompt per site, persistent after "Allow while visiting the site"; plain CORS, no LNA header reaches the server; key in `localStorage`, not the fragment alone | dashboard, loader, chrome, firefox, local-network-access, cors |
 | 010 | dashboard-loader | loader-safari-loopback | standard | Given the same page in Safari 27.0.1, when it fetches the loopback mocks, loads loopback images and navigates to a loopback URL, then each is allowed or blocked | ✗ INVALIDATED — every `fetch` to `127.0.0.1` and `localhost` fails before the network (`Load failed`), no LNA in Safari; images load and a top-level navigation works, so Safari needs approach A (a link) or C (https on loopback) | dashboard, loader, safari, webkit, mixed-content |
 | 011 | dashboard-loader | live-daemon-baseline | standard | Given the live daemon, when the public page sends a no-cors GET and a CORS GET without a key, then the requests arrive but the page reads nothing | ✓ VALIDATED — the no-cors GET arrives after the loopback prompt and reads opaque; the CORS GET gets no CORS answer (`TypeError`); no POST sent to the live daemon | dashboard, guard, cors, baseline |
+| 012 | vm-acceptance | vm-grants | standard | Given a Tart macOS 27 VM on mini2023 granted once by the owner, when it is cloned and a newer build of the same id and team goes in, then doctor() in the clone still reads every grant | ✓ VALIDATED — 12/12 surfaces OK in a headless clone with build A and with build B, six real Apple Event probes ok, 0 TCC prompts; a never-granted clone prompts (control) | vm, tart, tcc, acceptance, device |

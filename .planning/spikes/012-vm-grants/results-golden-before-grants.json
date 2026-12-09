@@ -1,0 +1,22 @@
+{
+  "at": "2026-12-09T13:31:14+0100",
+  "build": "f20b6ab 2026-11-19T14:04:35Z",
+  "label": "golden-before-grants",
+  "responsible_process": "/Applications/macos-apps-mcp.app/Contents/MacOS/macos-apps-mcp (this), launched by /sbin/launchd",
+  "summary": "2 of 12 surfaces need attention: full_disk_access, accessibility",
+  "surfaces": {
+    "accessibility": "not_granted",
+    "calendar": "full_access",
+    "contacts": "granted",
+    "full_disk_access": "denied",
+    "mail": "granted",
+    "mail_index": "no_mail_data",
+    "messages": "granted",
+    "music": "granted",
+    "notes": "granted",
+    "reminders": "full_access",
+    "safari": "granted",
+    "shortcuts_cli": "present"
+  },
+  "version": "0.16.1"
+}

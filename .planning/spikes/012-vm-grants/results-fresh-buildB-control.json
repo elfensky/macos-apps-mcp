@@ -1,0 +1,9 @@
+{
+  "at": "2026-12-09T13:52:00+0100",
+  "build": "d76e2d6 2026-12-08T20:29:05Z",
+  "label": "fresh-buildB-control",
+  "note": "A clone of the image that was never granted. The app's first open asked; nobody answered. doctor() did not return within 500 s: the unanswered EventKit request holds the single native worker.",
+  "tcc_prompting_lines": {"kTCCServiceCalendar": 1, "kTCCServiceReminders": 1},
+  "consent_alert_process": true,
+  "doctor_returned": false
+}
