@@ -63,7 +63,9 @@ def test_run_name():
     assert re.fullmatch(r"mcp-run-[0-9]{8}-[0-9]{6}", name)
 
 
-@pytest.mark.parametrize("name", ["mcp-golden", "mcp-golden-pre-sitting"])
+@pytest.mark.parametrize(
+    "name", ["mcp-golden", "mcp-golden-pre-sitting", "MCP-GOLDEN", "gg-vanilla"]
+)
 def test_up_refuses_the_golden_before_any_call(name, calls, tmp_path):
     with pytest.raises(vm_tart.HarnessError):
         vm_tart.up(name, tmp_path)
@@ -81,7 +83,7 @@ def test_up_refuses_when_the_bound_is_reached(calls, monkeypatch, tmp_path):
 
     monkeypatch.setattr(vm_tart, "_run", fake)
     with pytest.raises(vm_tart.HarnessError, match="at most 2"):
-        vm_tart.up("mcp-dev-x", tmp_path)
+        vm_tart.up("mcp-dev-20261209-140507", tmp_path)
     assert not any(c[:2] == ["tart", "clone"] for c in calls)
 
 
@@ -170,3 +172,52 @@ def test_pick_window():
     other = [win("tart", "mcp-dev-2", 9), win("Finder", "mcp-dev-1", 3)]
     with pytest.raises(vm_tart.HarnessError):
         vm_tart.pick_window(other, "mcp-dev-1")
+
+
+CLONE = "mcp-dev-20261209-140507"
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["mcp-golden", "mcp-golden-pre-sitting", "MCP-GOLDEN", "gg-vanilla", "mcp-dev-x"],
+)
+def test_down_refuses_every_name_but_a_clone(name, calls):
+    for keep in (False, True):
+        with pytest.raises(vm_tart.HarnessError):
+            vm_tart.down(name, keep=keep)
+    assert calls == []
+
+
+def test_down_keep_stops_without_deleting(calls):
+    vm_tart.down(CLONE, keep=True)
+    assert [c[1] for c in calls] == ["stop"]
+    calls.clear()
+    vm_tart.down(CLONE)
+    assert [c[1] for c in calls] == ["stop", "delete"]
+
+
+def test_up_removes_the_clone_when_the_start_fails(monkeypatch, tmp_path):
+    import json
+
+    seen = []
+
+    def fake(argv, timeout=120, env=None):
+        seen.append(list(argv))
+        out = json.dumps([vm("mcp-golden")]) if argv[1] == "list" else ""
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    def broken(name, share):
+        raise vm_tart.HarnessError("no ssh")
+
+    monkeypatch.setattr(vm_tart, "_run", fake)
+    monkeypatch.setattr(vm_tart, "start", broken)
+    with pytest.raises(vm_tart.HarnessError, match="no ssh"):
+        vm_tart.up(CLONE, tmp_path)
+    assert ["tart", "clone", "mcp-golden", CLONE] in seen
+    assert [c[1] for c in seen if c[1] in ("stop", "delete")] == ["stop", "delete"]
+
+
+def test_public_line_withholds_tilde_and_temp_paths():
+    withheld = vm_tart.WITHHELD
+    assert vm_tart.public_line("see ~/acceptance/x") == withheld
+    assert vm_tart.public_line("/private/var/folders/ab/T/x") == withheld
