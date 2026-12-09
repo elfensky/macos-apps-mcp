@@ -9,6 +9,8 @@ Run it AS the installed bundle, so its grants are the ones under test:
   key            -> `key: changed=yes|no`
   read-hash      -> `read-hash: <12 hex of SHA-256 of the TextEdit text>`
   windows OWNER  -> `windows: <n>` on-screen windows owned by OWNER
+  mail-quote open  -> opens Mail Settings at Composing: `quote-box: found value=<v>`
+  mail-quote press -> presses the quote checkbox: `quote-click: before=<v> after=<v>`
 
 The text in the TextEdit window is made up. The script prints verdicts, counts and
 hashes only. Standard library plus pyobjc; no prompting form of an API is called.
@@ -51,6 +53,7 @@ def _bind() -> dict:
             ("AXUIElementCreateApplication", b"^{__AXUIElement=}i"),
             ("AXUIElementCopyAttributeValue", b"i^{__AXUIElement=}^{__CFString=}o^@"),
             ("AXUIElementSetAttributeValue", b"i^{__AXUIElement=}^{__CFString=}@"),
+            ("AXUIElementPerformAction", b"i^{__AXUIElement=}^{__CFString=}"),
         ],
     )
     objc.registerCFSignature(
@@ -119,15 +122,20 @@ def cmd_ax() -> None:
     say(f"ax: trusted={'yes' if trusted else 'no'} read={verdict}")
 
 
-def _key(pid: int, code: int) -> None:
+_FLAG_CMD = 0x100000  # kCGEventFlagMaskCommand
+
+
+def _key(pid: int, code: int, flags: int = 0) -> None:
     lib = ctypes.CDLL(_CGFW + "/CoreGraphics")
     lib.CGEventCreateKeyboardEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_bool]
     lib.CGEventCreateKeyboardEvent.restype = ctypes.c_void_p
     lib.CGEventPostToPid.argtypes = [ctypes.c_int, ctypes.c_void_p]
+    lib.CGEventSetFlags.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
     release = ctypes.CDLL(_CF).CFRelease
     release.argtypes = [ctypes.c_void_p]
     for down in (True, False):
         ev = lib.CGEventCreateKeyboardEvent(None, code, down)
+        lib.CGEventSetFlags(ev, flags)
         lib.CGEventPostToPid(pid, ev)  # ONE process, never the global post
         release(ev)
 
@@ -158,6 +166,130 @@ def cmd_windows(owner: str) -> None:
     say(f"windows: {sum(1 for w in raw if str(w.get('kCGWindowOwnerName') or '') == owner)}")
 
 
+def _label(el) -> str:
+    for attr in ("AXTitle", "AXDescription"):
+        value = _ax(el, attr)
+        if isinstance(value, str) and value:
+            return value
+    return ""
+
+
+def _find_all(node, pred, found, depth=0, budget=None):
+    budget = budget if budget is not None else [5000]
+    if depth > 18 or budget[0] <= 0:
+        return found
+    budget[0] -= 1
+    if pred(node):
+        found.append(node)
+    for child in _ax(node, "AXChildren") or []:
+        _find_all(child, pred, found, depth + 1, budget)
+    return found
+
+
+def _mail_app():
+    done = subprocess.run(["pgrep", "-x", "Mail"], capture_output=True, text=True)
+    if not done.stdout.split():
+        return None, None
+    pid = int(done.stdout.split()[0])
+    return pid, _bind()["AXUIElementCreateApplication"](pid)
+
+
+def _quote_boxes(app) -> list:
+    def is_box(el) -> bool:
+        return (
+            _ax(el, "AXRole") == "AXCheckBox"
+            and "quote the text" in _label(el).lower()
+        )
+
+    found: list = []
+    for win in _ax(app, "AXWindows") or []:
+        _find_all(win, is_box, found)
+    return found
+
+
+def _dump(node, depth=0, budget=None):
+    """Roles and labels of the tree, for a rehearsal in a VM with no accounts."""
+    budget = budget if budget is not None else [400]
+    if depth > 7 or budget[0] <= 0:
+        return
+    budget[0] -= 1
+    say(f"{'  ' * depth}{_ax(node, 'AXRole')} [{_label(node)[:50]}]")
+    for child in _ax(node, "AXChildren") or []:
+        _dump(child, depth + 1, budget)
+
+
+def cmd_mail_quote(mode: str) -> None:
+    pid, app = _mail_app()
+    if mode == "dump":
+        wins = _ax(app, "AXWindows") or [] if app is not None else []
+        say(f"mail windows: {len(wins)}")
+        for attr in ("AXFocusedWindow", "AXMainWindow"):
+            win = _ax(app, attr) if app is not None else None
+            say(f"{attr}: {_ax(win, 'AXTitle') if win is not None else None}")
+        for child in (_ax(app, "AXChildren") or []) if app is not None else []:
+            say(f"app child: {_ax(child, 'AXRole')} [{_label(child)[:40]}]")
+        for win in wins[1:]:
+            _dump(win)
+        return
+    if pid is None:
+        subprocess.run(["open", "-b", "com.apple.mail"], check=False)
+        for _ in range(60):
+            pid, app = _mail_app()
+            if pid:
+                break
+            time.sleep(0.5)
+        time.sleep(4)
+    if pid is None:
+        say("quote-box: mail did not start")
+        return
+    if mode == "open":
+        subprocess.run(["open", "-b", "com.apple.mail"], check=False)  # activate
+        time.sleep(1)
+        _bind()["AXUIElementSetAttributeValue"](app, "AXFrontmost", True)
+        time.sleep(1)
+        items: list = []  # the menu item first: a posted key may not reach the menu
+        bar = _ax(app, "AXMenuBar")
+        if bar is not None:
+            _find_all(
+                bar,
+                lambda e: _ax(e, "AXRole") == "AXMenuItem"
+                and _label(e).startswith(("Settings", "Preferences")),
+                items,
+            )
+        pressed = any(
+            _bind()["AXUIElementPerformAction"](item, "AXPress") == 0 for item in items[:1]
+        )
+        label = _label(items[0]) if items else ""
+        say(f"quote-box: item [{label}] pressed={'yes' if pressed else 'no'}")
+        if not pressed:
+            _key(pid, 43, _FLAG_CMD)  # Cmd-comma: Settings
+        for _ in range(20):  # the window can take a few seconds to appear
+            if len(_ax(app, "AXWindows") or []) > 1:
+                break
+            time.sleep(0.5)
+        raw = _bind()["CGWindowListCopyWindowInfo"](0, 0) or []  # every window
+        mail = [w for w in raw if str(w.get("kCGWindowOwnerName") or "") == "Mail"]
+        say(f"quote-box: mail windows all={len(mail)} ax={len(_ax(app, 'AXWindows') or [])}")
+        tabs: list = []
+        for win in _ax(app, "AXWindows") or []:
+            _find_all(win, lambda e: _label(e) == "Composing", tabs)
+        for tab in tabs:  # the first one that takes the press is the toolbar item
+            if _bind()["AXUIElementPerformAction"](tab, "AXPress") == 0:
+                break
+        time.sleep(1)
+    boxes = _quote_boxes(app)
+    if not boxes:
+        say("quote-box: not found")
+        return
+    if mode == "open":
+        say(f"quote-box: found value={_ax(boxes[0], 'AXValue')}")
+        return
+    before = _ax(boxes[0], "AXValue")
+    _bind()["AXUIElementPerformAction"](boxes[0], "AXPress")
+    time.sleep(1)
+    say(f"quote-click: before={before} after={_ax(boxes[0], 'AXValue')}")
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         say("usage: ax | key | read-hash | windows OWNER")
@@ -171,6 +303,8 @@ def main(argv: list[str]) -> int:
         cmd_read_hash()
     elif cmd == "windows" and rest:
         cmd_windows(rest[0])
+    elif cmd == "mail-quote" and rest and rest[0] in ("open", "press", "dump"):
+        cmd_mail_quote(rest[0])
     else:
         say("usage: ax | key | read-hash | windows OWNER")
         return 2
