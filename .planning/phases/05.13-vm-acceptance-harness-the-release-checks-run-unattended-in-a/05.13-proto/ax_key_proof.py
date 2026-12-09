@@ -194,6 +194,13 @@ def _mail_app():
     return pid, _bind()["AXUIElementCreateApplication"](pid)
 
 
+def _settings_windows(app) -> list:
+    """Every Mail window but the main one: the mailbox window holds thousands of rows,
+    and a walk through it would outlast the caller's bound."""
+    main = _ax(app, "AXMainWindow")
+    return [w for w in _ax(app, "AXWindows") or [] if main is None or w != main]
+
+
 def _quote_boxes(app) -> list:
     def is_box(el) -> bool:
         return (
@@ -202,7 +209,7 @@ def _quote_boxes(app) -> list:
         )
 
     found: list = []
-    for win in _ax(app, "AXWindows") or []:
+    for win in _settings_windows(app):
         _find_all(win, is_box, found)
     return found
 
@@ -255,6 +262,7 @@ def cmd_mail_quote(mode: str) -> None:
                 lambda e: _ax(e, "AXRole") == "AXMenuItem"
                 and _label(e).startswith(("Settings", "Preferences")),
                 items,
+                budget=[600],
             )
         pressed = any(
             _bind()["AXUIElementPerformAction"](item, "AXPress") == 0 for item in items[:1]
@@ -271,7 +279,7 @@ def cmd_mail_quote(mode: str) -> None:
         mail = [w for w in raw if str(w.get("kCGWindowOwnerName") or "") == "Mail"]
         say(f"quote-box: mail windows all={len(mail)} ax={len(_ax(app, 'AXWindows') or [])}")
         tabs: list = []
-        for win in _ax(app, "AXWindows") or []:
+        for win in _settings_windows(app):
             _find_all(win, lambda e: _label(e) == "Composing", tabs)
         for tab in tabs:  # the first one that takes the press is the toolbar item
             if _bind()["AXUIElementPerformAction"](tab, "AXPress") == 0:
