@@ -666,10 +666,26 @@ Plans:
   5. The private checks run from the private folder against the same clone and leave one word in the record (ACC-05).
   6. No mail leaves the VM, no record or screenshot holds the page key, an address, a home path or a private advisory detail (ACC-06).
   7. `docs/RELEASING.md` names the harness run as a release step, and the owner's Mac gets only the read-only smoke (ACC-07).
-**Plans:** 0 plans
+**Plans:** 0/8 plans executed
 
 Plans:
-- [ ] TBD (run /gsd-plan-phase 05.13 to break down)
+**Wave 1** *(parallel: no shared source file)*
+- [ ] 05.13-01-PLAN.md — The golden image `mcp-golden`: the AX and key proof, a rehearsal in a clone, the one owner sitting (about 20 min), then the image check, the backup and the script upkeep
+- [ ] 05.13-03-PLAN.md — `deploy.py` logs the opened page path without its query, for the open checks
+
+**Wave 2** *(blocked on Wave 1)*
+- [ ] 05.13-02-PLAN.md — The runner `scripts/vm_acceptance.py`: preflight, clone, startup asserts, `pytest -m vm`, the 14-line record, clean-up
+- [ ] 05.13-04-PLAN.md — The scaffold: the `vm` marker, the Guard `vm` profile, the driver, the probe kept as a helper, a smoke test
+
+**Wave 3** *(blocked on Wave 2)*
+- [ ] 05.13-05-PLAN.md — The open checks as `vm` tests: M10, M11, M12, Dock and Spotlight, first open, open again
+- [ ] 05.13-06-PLAN.md — The Mail checks as `vm` tests: M13 to M17, with the Drafts reads at +2 and +15 min
+
+**Wave 4** *(blocked on Wave 3)*
+- [ ] 05.13-07-PLAN.md — The private checks hook (one word in the record, `--require-private`) and the harness as a step in `docs/RELEASING.md`
+
+**Wave 5** *(blocked on Wave 4)*
+- [ ] 05.13-08-PLAN.md — The first full run on public builds: it proves the harness, it is not the release gate
 
 ### Phase 05.10: Tool surface — parameter descriptions, verb_noun names, merged duplicates and error codes (#514, #502) (INSERTED)
 
@@ -760,7 +776,7 @@ Plans:
 ## Progress
 
 **Execution Order:**
-Phases execute in roadmap order — a decimal insertion sits where its dependencies put it, not in numeric order (owner, 2026-11-03): 1 → 2 → 02.1 → 3 → 03.1 → 4 → 04.1 → 5 → 05.1 → 05.4 → 05.2 → 05.6 → 05.10 → 05.3 → 05.11 → 05.9 → 05.8 → 05.7 → 05.5 → 6
+Phases execute in roadmap order — a decimal insertion sits where its dependencies put it, not in numeric order (owner, 2026-11-03): 1 → 2 → 02.1 → 3 → 03.1 → 4 → 04.1 → 5 → 05.1 → 05.4 → 05.2 → 05.6 → 05.12 → 05.13 → 05.10 → 05.3 → 05.11 → 05.9 → 05.8 → 05.7 → 05.5 → 6
 
 The nine completed phases below are historical closures. Their verification fingerprints are stale against current source.
 Plan summaries record implemented work; they do not prove current-build acceptance. No percentage is inferred from these counts.
@@ -780,6 +796,7 @@ Plan summaries record implemented work; they do not prove current-build acceptan
 | 05.2. Bug Fixes — every open bug before Phase 6 (INSERTED) | 20/20 | Complete    | 2026-11-19 |
 | 05.6. Bug Fixes — Notes write safety, system folders, #497, #471, #521, #540, #556 (INSERTED) | 4/4 planned implementations | In progress; remaining bugs and acceptance open | - |
 | 05.12. Bug Fixes — the app after an upgrade, advisories, review defects (INSERTED) | 10/12; PR #584 merged without a plan | In progress; #568, the two advisories and #585 open; #572 and #581 open for their remaining parts | - |
+| 05.13. VM acceptance harness (INSERTED) | 0/8 | Planned | - |
 | 05.10. Tool surface — rubric, verb_noun, error codes (INSERTED) | 0/TBD | Not started | - |
 | 05.3. Feedback — problem reports (INSERTED) | 0/TBD | Not started | - |
 | 05.11. Paged reads — cursor (INSERTED) | 0/TBD | Not started | - |
