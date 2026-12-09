@@ -1,7 +1,7 @@
 """Tart and ssh helpers of the acceptance VM harness (Phase 05.13).
 
     uv run python scripts/vm_tart.py up --name mcp-dev-<stamp> --share <dir>
-    uv run python scripts/vm_tart.py doctor --dest <admin@ip>
+    uv run python scripts/vm_tart.py doctor --dest <user@host>
     uv run python scripts/vm_tart.py down --name mcp-dev-<stamp>
 
 D-13: a run never boots the golden image. `up` clones `mcp-golden` and refuses the
@@ -200,6 +200,29 @@ def read_manifest(dest: str) -> dict:
     return json.loads(done.stdout)
 
 
+def start(name: str, share_dir: Path) -> str:
+    """Run an existing VM with a window; wait for ssh and the daemon. Returns the dest.
+
+    `up` calls it for a clone. `vm_golden.py boot` calls it for the golden (D-13).
+    """
+    log = Path(share_dir).parent / f"tart-{name}.log"
+    with log.open("ab") as out:
+        _PROCS[name] = subprocess.Popen(
+            ["tart", "run", name, f"--dir=share:{share_dir}:ro"],
+            stdout=out,
+            stderr=out,
+            start_new_session=True,
+            env={**os.environ, "TART_NO_AUTO_PRUNE": "1"},
+        )
+    ip = tart("ip", name, "--wait", "120", timeout=150).stdout.strip()
+    if not ip:
+        raise HarnessError("the VM got no IP address")
+    dest = f"{GUEST_USER}@{ip}"
+    _wait_ssh(dest)
+    _wait_daemon(dest)
+    return dest
+
+
 def up(name: str, share_dir: Path, need_manifest: bool = True) -> str:
     """Clone the golden, start it with a window, wait for ssh. Returns the dest."""
     if name in (GOLDEN, PRE_SITTING):  # D-13
@@ -210,27 +233,21 @@ def up(name: str, share_dir: Path, need_manifest: bool = True) -> str:
     if tart("clone", GOLDEN, name, timeout=600).returncode != 0:
         raise HarnessError(f"tart could not clone {GOLDEN}")
     try:
-        log = Path(share_dir).parent / f"tart-{name}.log"
-        with log.open("ab") as out:
-            _PROCS[name] = subprocess.Popen(
-                ["tart", "run", name, f"--dir=share:{share_dir}:ro"],
-                stdout=out,
-                stderr=out,
-                start_new_session=True,
-                env={**os.environ, "TART_NO_AUTO_PRUNE": "1"},
-            )
-        ip = tart("ip", name, "--wait", "120", timeout=150).stdout.strip()
-        if not ip:
-            raise HarnessError("the clone got no IP address")
-        dest = f"{GUEST_USER}@{ip}"
-        _wait_ssh(dest)
-        _wait_daemon(dest)
+        dest = start(name, share_dir)
         if need_manifest:
             read_manifest(dest)
         return dest
     except BaseException:
         down(name)  # never strand a clone
         raise
+
+
+def dest_of(name: str) -> str:
+    """The ssh destination of a running VM."""
+    ip = tart("ip", name, timeout=30).stdout.strip()
+    if not ip:
+        raise HarnessError(f"{name} has no IP address (is it running?)")
+    return f"{GUEST_USER}@{ip}"
 
 
 def down(name: str, keep: bool = False) -> None:

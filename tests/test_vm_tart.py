@@ -104,8 +104,8 @@ def test_sh_names_a_changed_host_key(monkeypatch):
         )
 
     monkeypatch.setattr(vm_tart, "_run", fake)
-    with pytest.raises(vm_tart.HarnessError, match="ssh-keygen -R 10.9.8.7"):
-        vm_tart.sh("admin@10.9.8.7", "true")
+    with pytest.raises(vm_tart.HarnessError, match="ssh-keygen -R host.test"):
+        vm_tart.sh("admin@host.test", "true")
 
 
 def test_run_turns_a_timeout_into_a_harness_error(monkeypatch):
