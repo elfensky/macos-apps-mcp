@@ -204,6 +204,18 @@ def _wait_daemon(dest: str, bound: int = 180) -> None:
     raise HarnessError(f"the daemon socket did not answer within {bound} s")
 
 
+def identity(dest: str) -> dict:
+    """GET /identity from the guest daemon over its socket: {version, build} (#568)."""
+    sock = "$HOME/" + REMOTE_SOCKET
+    probe = f'/usr/bin/curl -s -m 5 --unix-socket "{sock}" http://localhost/identity'
+    done = sh(dest, "sh", "-c", probe)
+    try:
+        data = json.loads(done.stdout)
+    except ValueError:
+        raise HarnessError("the daemon did not answer /identity") from None
+    return data if isinstance(data, dict) else {}
+
+
 def read_manifest(dest: str) -> dict:
     done = sh(dest, "sudo", "-n", "cat", MANIFEST)
     if done.returncode != 0:

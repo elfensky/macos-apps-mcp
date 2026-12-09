@@ -106,8 +106,8 @@ def test_sh_names_a_changed_host_key(monkeypatch):
         )
 
     monkeypatch.setattr(vm_tart, "_run", fake)
-    with pytest.raises(vm_tart.HarnessError, match="ssh-keygen -R host.test"):
-        vm_tart.sh("admin@host.test", "true")
+    with pytest.raises(vm_tart.HarnessError, match="ssh-keygen -R vm.test"):
+        vm_tart.sh("admin@vm.test", "true")
 
 
 def test_run_turns_a_timeout_into_a_harness_error(monkeypatch):
@@ -179,7 +179,15 @@ CLONE = "mcp-dev-20261209-140507"
 
 @pytest.mark.parametrize(
     "name",
-    ["mcp-golden", "mcp-golden-pre-sitting", "MCP-GOLDEN", "gg-vanilla", "mcp-dev-x"],
+    [
+        "mcp-golden",
+        "mcp-golden-pre-sitting",
+        "MCP-GOLDEN",
+        "gg-vanilla",
+        "mcp-dev-x",
+        "xmcp-dev-20261209-140507",
+        "mcp-dev-20261209-140507x",
+    ],
 )
 def test_down_refuses_every_name_but_a_clone(name, calls):
     for keep in (False, True):
@@ -221,3 +229,22 @@ def test_public_line_withholds_tilde_and_temp_paths():
     withheld = vm_tart.WITHHELD
     assert vm_tart.public_line("see ~/acceptance/x") == withheld
     assert vm_tart.public_line("/private/var/folders/ab/T/x") == withheld
+
+
+def test_identity_reads_the_daemon_build_over_its_socket(monkeypatch):
+    seen = []
+
+    def fake(argv, timeout=120, env=None):
+        seen.append(argv[-1])
+        return subprocess.CompletedProcess(
+            argv, 0, '{"version": "1", "build": "b"}', ""
+        )
+
+    monkeypatch.setattr(vm_tart, "_run", fake)
+    assert vm_tart.identity("admin@vm.test") == {"version": "1", "build": "b"}
+    assert "/identity" in seen[0] and "--unix-socket" in seen[0]
+    monkeypatch.setattr(
+        vm_tart, "_run", lambda *a, **k: subprocess.CompletedProcess(a, 0, "", "")
+    )
+    with pytest.raises(vm_tart.HarnessError):
+        vm_tart.identity("admin@vm.test")

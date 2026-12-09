@@ -1,5 +1,6 @@
 """The golden image script: steps, order, rules and fixtures, against a fake guest."""
 
+import argparse
 import email
 import json
 import plistlib
@@ -44,10 +45,10 @@ class FakeGuest:
         loop = "master 1 root 12u IPv4 0t0 TCP 127.0.0.1:{} (LISTEN)"
         self.lsof = {25: loop.format(25), 143: loop.format(143)}
         self.stop_ok = True
-        self.quit_fails = False
         self.mail_before = ""
         self.mail_after = ""
         self.mail_read = "1"
+        self.mail_up = False
 
     def has(self, path):
         return path in self.fs
@@ -65,12 +66,13 @@ class FakeGuest:
             return self.mail_after
         if cmd[:3] == ("defaults", "read", "com.apple.mail"):
             return self.mail_read
-        if cmd[0] == "osascript" and self.quit_fails:
-            raise vm_tart.HarnessError("ssh timed out")
-        if cmd[0] == "sh" and "grep -l -F" in cmd[-1]:
-            wanted = re.search(r'-F "([^"]+)"', cmd[-1])[1]
+        if cmd[0] == "pgrep":
+            return "123" if self.mail_up else None
+        if cmd[0] == "sh" and "grep -l" in cmd[-1]:
+            wanted = re.search(r"\^Message-ID: (<[^>]+>)", cmd[-1])[1]
+            header = re.compile("^Message-ID: " + re.escape(wanted), re.M)
             inbox = (v for k, v in self.fs.items() if "/cur/" in k or "/new/" in k)
-            return "hit" if any(wanted in v for v in inbox) else ""
+            return "hit" if any(header.search(v) for v in inbox) else ""
         if cmd[0] == "/usr/sbin/postconf":
             return self.pc.get(cmd[-1], "")
         if cmd[0] == "spctl":
@@ -89,8 +91,8 @@ class FakeGuest:
         self.writes.append(cmd)
         if any(word in " ".join(cmd) for word in self.fail_on):
             raise vm_tart.HarnessError("a guest command failed")
-        if cmd[:2] == ("defaults", "export"):
-            self.fs[cmd[3]] = self.mail_before
+        if cmd[0] == "sh" and "defaults export com.apple.mail -" in cmd[2]:
+            self.fs[cmd[-1]] = self.mail_before
         if cmd[0] == "shasum":
             return f"{self.ctx.kit_sha}  kit"
         if cmd[0] == "plutil":
@@ -326,13 +328,78 @@ def test_shutdown_forces_a_stop_only_after_the_wait_and_says_so(monkeypatch):
     stops, sleeps = shutdown_world(monkeypatch, [])
     assert vg.shutdown("x") is False
     assert stops == [vm_tart.GOLDEN]
-    assert len(sleeps) == 30
+    assert len(sleeps) == 100  # 300 s
 
 
-def test_shutdown_command_failure_is_not_clean(monkeypatch):
-    stops, _ = shutdown_world(monkeypatch, ["stopped"], rc=1)
+def test_shutdown_command_failure_still_polls_before_any_forced_stop(monkeypatch):
+    stops, sleeps = shutdown_world(monkeypatch, ["running", "stopped"], rc=1)
+    assert vg.shutdown("x") is True  # it stopped while polled: nothing forced
+    assert stops == []
+    stops, sleeps = shutdown_world(monkeypatch, [], rc=1)
     assert vg.shutdown("x") is False
     assert stops == [vm_tart.GOLDEN]
+    assert len(sleeps) == 100
+
+
+def ops_for_shutdown(monkeypatch, state="running", ips=None):
+    ops = vg.Ops()
+    calls = []
+    monkeypatch.setattr(vg, "golden_state", lambda: state)
+    monkeypatch.setattr(vg, "shutdown", lambda dest: calls.append(("shutdown", dest)))
+    monkeypatch.setattr(vm_tart, "stop", lambda name: calls.append(("stop", name)))
+    feed = iter(ips or [])
+
+    def dest_of(name):
+        ip = next(feed, None)
+        if ip is None:
+            raise vm_tart.HarnessError("no IP")
+        return ip
+
+    monkeypatch.setattr(vm_tart, "dest_of", dest_of)
+    monkeypatch.setattr(vg.time, "sleep", lambda s: None)
+    return ops, calls
+
+
+def test_ops_shutdown_leaves_a_golden_that_this_run_did_not_boot(monkeypatch):
+    ops, calls = ops_for_shutdown(monkeypatch)
+    assert ops.shutdown() is True
+    assert calls == []
+
+
+def test_ops_shutdown_waits_for_an_ip_before_it_stops_anything(monkeypatch):
+    ops, calls = ops_for_shutdown(monkeypatch, ips=[None, None, "admin@vm.test"])
+    ops.booted = True
+    ops.shutdown()
+    assert calls == [("shutdown", "admin@vm.test")]
+
+
+def test_ops_shutdown_forces_only_after_the_whole_wait_for_an_ip(monkeypatch):
+    ops, calls = ops_for_shutdown(monkeypatch)
+    ops.booted = True
+    assert ops.shutdown() is False
+    assert calls == [("stop", vm_tart.GOLDEN)]
+
+
+def test_ops_boot_records_a_launch_even_when_the_wait_fails(monkeypatch):
+    ops = vg.Ops()
+    monkeypatch.setattr(vm_tart, "_PROCS", {})
+
+    def refused():
+        raise vm_tart.HarnessError("golden is not stopped")
+
+    monkeypatch.setattr(vg, "boot", refused)
+    with pytest.raises(vm_tart.HarnessError):
+        ops.boot()
+    assert ops.booted is False
+
+    def launched_then_failed():
+        vm_tart._PROCS[vm_tart.GOLDEN] = object()
+        raise vm_tart.HarnessError("no IP")
+
+    monkeypatch.setattr(vg, "boot", launched_then_failed)
+    with pytest.raises(vm_tart.HarnessError):
+        ops.boot()
+    assert ops.booted is True
 
 
 def test_backup_removes_a_partial_export_and_prune_ignores_odd_names(
@@ -346,11 +413,15 @@ def test_backup_removes_a_partial_export_and_prune_ignores_odd_names(
     with pytest.raises(vm_tart.HarnessError):
         vg.backup()
     assert list((vm_tart.ACCEPTANCE_ROOT / "golden-backup").iterdir()) == []
-    (tmp_path / "mcp-golden-old.tvm").write_text("x")
+    odd = ("mcp-golden-old.tvm", "xmcp-golden-20261201-100000.tvm")
+    odd += ("mcp-golden-20261201-100000.tvm.bak", "mcp-golden-20261201-100000.tvmx")
+    for name in odd:
+        (tmp_path / name).write_text("x")
     for stamp in ("20261201-100000", "20261202-100000", "20261203-100000"):
         (tmp_path / f"mcp-golden-{stamp}.tvm").write_text("x")
-    vg.prune_backups(tmp_path)
-    assert (tmp_path / "mcp-golden-old.tvm").exists()
+    gone = vg.prune_backups(tmp_path)
+    assert gone == ["mcp-golden-20261201-100000.tvm"]
+    assert all((tmp_path / name).exists() for name in odd)
 
 
 def test_manifest_write_keeps_the_sitting_fields(ctx):
@@ -441,6 +512,11 @@ def make_ops(ctx, g, monkeypatch):
     ops.dest, ops.g, ops.c = "fake", g, ctx
     monkeypatch.setattr(vg, "driver_run", lambda *a, **k: (True, ""))
     monkeypatch.setattr(vm_tart, "_wait_daemon", lambda dest: None)
+    monkeypatch.setattr(vg.time, "sleep", lambda s: None)
+    ops.reported = {"build": None}
+    monkeypatch.setattr(
+        vm_tart, "identity", lambda dest: {"build": ops.reported["build"]}
+    )
     return ops
 
 
@@ -468,11 +544,47 @@ def test_install_stages_without_quarantine_after_stopping_the_agent(
         return real_do(*cmd, **kw)
 
     g.do = do
+    ops.reported["build"] = vg.stamp_of(app)
     ops.install(app)
     assert staged == [ctx.stage / "macos-apps-mcp.app"]
     verbs = [w[:2] for w in g.writes]
     assert ("ditto", "--noqtn") in verbs
     assert verbs.index(("sudo", "-n")) < verbs.index(("ditto", "--noqtn"))
+    assert not any("bootout" in " ".join(w) for w in g.writes)
+
+
+def test_install_never_boots_the_agent_out(ctx, tmp_path, monkeypatch):
+    g = FakeGuest(ctx)
+    asked = []
+    real_out = g.out
+    g.out = lambda *cmd, **kw: asked.append(" ".join(cmd)) or real_out(*cmd, **kw)
+    monkeypatch.setattr(vg, "_copy_app", lambda src, dst: None)
+    ops = make_ops(ctx, g, monkeypatch)
+    app = app_folder(tmp_path)
+    ops.reported["build"] = vg.stamp_of(app)
+    ops.install(app)
+    assert any("pkill" in a for a in asked)
+    assert not any("launchctl" in a or "bootout" in a for a in asked)
+
+
+def test_install_fails_when_the_running_daemon_reports_another_build(
+    ctx, tmp_path, monkeypatch
+):
+    g = FakeGuest(ctx)
+    monkeypatch.setattr(vg, "_copy_app", lambda src, dst: None)
+    ops = make_ops(ctx, g, monkeypatch)
+    ops.reported["build"] = "an old build"
+    g.fs[vg.BUILD_STAMP] = "the new stamp"  # the file is right, the process is old
+    with pytest.raises(vm_tart.HarnessError, match="does not report"):
+        ops.install(app_folder(tmp_path))
+
+
+def test_install_refuses_an_app_inside_the_stage(ctx, monkeypatch):
+    inside = app_folder(ctx.stage)
+    monkeypatch.setattr(vg, "_copy_app", lambda src, dst: pytest.fail("copied"))
+    with pytest.raises(vm_tart.HarnessError, match="outside the stage"):
+        make_ops(ctx, FakeGuest(ctx), monkeypatch).install(inside)
+    assert inside.exists()
 
 
 def test_install_keeps_a_matching_build(ctx, tmp_path, monkeypatch, capsys):
@@ -599,15 +711,73 @@ def test_quote_key_is_stored_before_mail_quits_and_on_is_not_the_off_value(
     ) in g.writes
 
 
-def test_quote_key_survives_a_failing_mail_quit(ctx, monkeypatch):
+def test_quote_key_survives_a_mail_that_will_not_quit_and_is_not_written(
+    ctx, monkeypatch
+):
     monkeypatch.setattr(vg.time, "sleep", lambda s: None)
     g = FakeGuest(ctx)
-    g.quit_fails = True
+    g.mail_up = True
     g.fs[f"{ctx.home}/acceptance/quote-before.plist"] = plist()
     g.mail_after = plist(SomeQuoteKey=False)
-    with pytest.raises(vm_tart.HarnessError):
+    with pytest.raises(vm_tart.HarnessError, match="did not quit"):
         vg._finish_quote(g, ctx)
     assert json.loads(g.fs[vm_tart.MANIFEST])["quote_key"] == "SomeQuoteKey"
+    assert not any(w[:2] == ("defaults", "write") for w in g.writes)
+
+
+def test_quote_quits_mail_without_an_apple_event(ctx, monkeypatch):
+    monkeypatch.setattr(vg.time, "sleep", lambda s: None)
+    g = FakeGuest(ctx)
+    g.fs[f"{ctx.home}/acceptance/quote-before.plist"] = plist()
+    g.mail_after = plist(SomeQuoteKey=False)
+    assert vg._finish_quote(g, ctx) == 0
+    assert ("sh", "-c", "pkill -x Mail; true") in g.writes
+    quit_at = g.writes.index(("sh", "-c", "pkill -x Mail; true"))
+    write_at = next(i for i, w in enumerate(g.writes) if w[:2] == ("defaults", "write"))
+    assert quit_at < write_at
+    assert not any("osascript" in w for w in g.writes)
+
+
+def test_quote_problem_compares_the_live_setting_with_the_manifest(ctx):
+    g = FakeGuest(ctx)
+    have = {"quote_key": "K", "quote_on": True}
+    g.mail_read = "1"
+    assert vg.quote_problem(g, have) is None
+    g.mail_read = "0"
+    assert "differs" in vg.quote_problem(g, have)
+    assert "differs" in vg.quote_problem(g, {"quote_key": "K", "quote_on": 1})
+    assert vg.quote_problem(g, {"quote_key": "K", "quote_on": 0}) is None
+    assert vg.quote_problem(g, {}) is None
+
+
+def test_quote_noise_keys_and_non_numbers_are_not_candidates():
+    changed = {
+        "NSWindow Frame Settings": (None, 3),
+        "NSToolbar": (None, True),
+        "LastTab": ("a", "b"),
+        "Blob": (None, b"x"),
+        "SomeQuoteKey": (None, False),
+        "Count": (1, 2),
+    }
+    assert sorted(vg.quote_candidates(changed)) == ["Count", "SomeQuoteKey"]
+
+
+def test_quote_manual_ignores_window_noise_and_takes_a_named_key(
+    ctx, monkeypatch, capsys
+):
+    monkeypatch.setattr(vg.time, "sleep", lambda s: None)
+    g = FakeGuest(ctx)
+    g.fs[f"{ctx.home}/acceptance/quote-before.plist"] = plist()
+    g.mail_after = plist(**{"NSWindow Frame": "1 2", "A": False, "B": 3})
+    assert vg.quote(g, ctx, "manual") == 1
+    out = capsys.readouterr().out
+    assert "quote: 2 keys changed, need 1" in out
+    assert "changed keys: A, B" in out
+    assert "NSWindow" not in out
+    assert vg.quote(g, ctx, "manual", key="Q") == 1  # a key that did not change
+    assert vm_tart.MANIFEST not in g.fs
+    assert vg.quote(g, ctx, "manual", key="A") == 0
+    assert json.loads(g.fs[vm_tart.MANIFEST])["quote_key"] == "A"
 
 
 @pytest.mark.parametrize("after", [{}, {"A": 1, "B": 2}])
@@ -651,16 +821,24 @@ def test_quote_click_phase_snapshots_then_presses_then_diffs(ctx, monkeypatch, c
     assert "quote-click: before=1 after=0" in capsys.readouterr().out
 
 
-def test_quote_click_that_finds_no_box_hands_over_to_the_owner(
+def test_quote_click_that_finds_no_box_saves_the_snapshot_for_the_manual_phase(
     ctx, monkeypatch, capsys
 ):
+    monkeypatch.setattr(vg.time, "sleep", lambda s: None)
     monkeypatch.setattr(vg, "stage_proof", lambda c: None)
     monkeypatch.setattr(vg, "run_proof", lambda *a: "quote-box: not found")
-    assert vg.quote(FakeGuest(ctx), ctx, "click") == 1
+    g = FakeGuest(ctx)
+    g.mail_before = plist(Other=1)
+    assert vg.quote(g, ctx, "click") == 1
     out = capsys.readouterr().out
-    assert "next: Mail Settings is open at Composing" in out
+    assert "next: Open Mail, then Settings, then Composing" in out
+    assert "is open at Composing" not in out  # the open failed
     assert "untick" in out
     assert "re-tick" not in out
+    assert g.fs[f"{ctx.home}/acceptance/quote-before.plist"] == plist(Other=1)
+    g.mail_after = plist(Other=1, SomeQuoteKey=False)  # the owner unticked
+    assert vg.quote(g, ctx, "manual") == 0
+    assert json.loads(g.fs[vm_tart.MANIFEST])["quote_key"] == "SomeQuoteKey"
 
 
 def test_prompt_count_sees_an_automation_prompt():
@@ -687,14 +865,126 @@ def test_automation_requests_are_counted_per_target():
     assert vg.automation_requests(text, "Safari") == 0
 
 
-def test_lines_until_cuts_later_stamps_and_keeps_unstamped_lines():
+def test_lines_until_cuts_later_stamps_and_their_continuation_lines():
     text = "\n".join(
         [
             "Filtering the log data using predicate",
             "2026-12-09 22:39:34.069 Df tccd[367:1] early",
+            "    early continuation",
             "2026-12-09 22:48:19.684 Df tccd[367:2] late",
+            "    late continuation",
         ]
     )
     cut = vg.lines_until(text, "2026-12-09 22:40:00")
-    assert "early" in cut and "late" not in cut
+    assert "early" in cut and "early continuation" in cut
+    assert "late" not in cut
     assert "Filtering" in cut
+
+
+def test_lines_until_keeps_the_boundary_second_and_cuts_the_next():
+    on = "2026-12-09 22:40:00.500 Df tccd[1:1] on the second"
+    after = "2026-12-09 22:40:01.000 Df tccd[1:1] one second later"
+    cut = vg.lines_until(on + "\n" + after, "2026-12-09 22:40:00")
+    assert cut == on
+
+
+@pytest.mark.parametrize("bad", ["2026-12-09T22:40:00", "22:40:00", "2026-12-09 22:40"])
+def test_guest_time_refuses_a_stamp_that_is_not_the_guest_clock_form(bad):
+    with pytest.raises(argparse.ArgumentTypeError):
+        vg.guest_time(bad)
+    assert vg.guest_time("2026-12-09 22:40:00") == "2026-12-09 22:40:00"
+
+
+def test_prompts_record_names_lines_not_prompts(ctx, monkeypatch, capsys):
+    tcc = "2026-12-09 10:00:00.1 Df tccd[88:1] [com.apple.TCC:access] "
+    text = f"{tcc}AUTHREQ_PROMPTING a\n{tcc}Prompting for access to indirect object X\n"
+
+    class G:
+        dest = "x"
+
+        def out(self, *cmd, timeout=60):
+            return text
+
+    vg.prompts(G(), "2026-12-09 09:00:00")
+    assert capsys.readouterr().out.strip() == "tcc-prompt-lines: 2"
+
+
+def test_seed_check_ignores_a_reply_that_only_quotes_the_message_id(ctx, capsys):
+    g = FakeGuest(ctx, bulk=ctx.bulk)
+    vg.setup(g, ctx, scripted_only=True)
+    capsys.readouterr()
+    for path in vg._original_paths(ctx):
+        g.fs[path] = (
+            "In-Reply-To: <"
+            + vg.ORIGINAL_ID
+            + ">\nReferences: <"
+            + vg.SIGNATURE_ID
+            + ">\n"
+        )
+    assert vg.seed_check(g, ctx) is False
+
+
+def test_guest_put_writes_a_temp_file_then_moves_it(monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        vm_tart, "must", lambda dest, *cmd, timeout=120: seen.append(cmd)
+    )
+    vg.Guest("x").put("/a/b", "text", sudo=True, mode="600")
+    script = seen[0][2]
+    assert 'tee "$2.tmp"' in script
+    assert script.index("chmod") < script.index("mv")
+    assert 'mv "$2.tmp" "$2"' in script
+    assert seen[0][-3:] == ("text", "/a/b", "600")
+
+
+def test_prompts_until_leaves_out_the_later_prompts(capsys):
+    stamp = "2026-12-09 {} Df tccd[88:1] [com.apple.TCC:access] "
+    text = (
+        stamp.format("10:00:00.1")
+        + "Prompting for access to indirect object A\n"
+        + stamp.format("10:30:00.1")
+        + "Prompting for access to indirect object B\n"
+    )
+
+    class G:
+        dest = "x"
+
+        def out(self, *cmd, timeout=60):
+            return text
+
+    vg.prompts(G(), "2026-12-09 09:00:00", until="2026-12-09 10:10:00")
+    assert capsys.readouterr().out.strip() == "tcc-prompt-lines: 1"
+
+
+def test_full_image_check_flags_a_quote_setting_that_is_not_the_stored_one(ctx):
+    g = FakeGuest(ctx, bulk=ctx.bulk)
+    vg.setup(g, ctx, scripted_only=True)
+    g.doctor = lambda: {}
+    have = json.loads(g.fs[vm_tart.MANIFEST])
+    have.update(quote_key="K", quote_on=True, quote_off=False, driver="ssh")
+    g.fs[vm_tart.MANIFEST] = json.dumps(have)
+    g.mail_read = "1"
+    assert "Mail quote setting differs from the manifest" not in vg.check_problems(
+        g, ctx
+    )
+    g.mail_read = "0"
+    assert "Mail quote setting differs from the manifest" in vg.check_problems(g, ctx)
+
+
+def test_snapshot_is_xml_text_in_a_guest_file(ctx):
+    g = FakeGuest(ctx)
+    g.mail_before = plist(A=1)
+    vg._snapshot(g, "/guest/before.plist")
+    assert g.fs["/guest/before.plist"] == plist(A=1)
+    script = g.writes[-1][2]
+    assert "export com.apple.mail -" in script and '> "$1"' in script
+
+
+def test_quote_manual_refuses_a_named_key_that_did_not_change(ctx, monkeypatch, capsys):
+    monkeypatch.setattr(vg.time, "sleep", lambda s: None)
+    g = FakeGuest(ctx)
+    g.fs[f"{ctx.home}/acceptance/quote-before.plist"] = plist()
+    g.mail_after = plist(Only=False)
+    assert vg.quote(g, ctx, "manual", key="Other") == 1
+    assert "quote: the named key did not change" in capsys.readouterr().out
+    assert vm_tart.MANIFEST not in g.fs
