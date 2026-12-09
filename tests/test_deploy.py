@@ -1,10 +1,12 @@
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import webbrowser
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -496,7 +498,14 @@ def test_open_alerts_the_dashboard_refusal_and_a_missing_browser(opened, monkeyp
 
 
 def _last_open_line():
-    return deploy._OPEN_LOG.read_text().splitlines()[-1]
+    line = deploy._OPEN_LOG.read_text().splitlines()[-1]
+    stamp, _, rest = line.partition(
+        " "
+    )  # the whole line: a UTC time, the verdict, the path
+    assert re.fullmatch(r"dashboard (opened|not opened) /(health)?", rest), line
+    when = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    assert abs((datetime.now(UTC) - when).total_seconds()) < 120, line
+    return line
 
 
 def test_open_log_first_open_logs_health(opened):
@@ -527,10 +536,19 @@ def test_open_log_browser_refused_logs_not_opened(opened, monkeypatch):
         deploy.launch()
     assert e.value.code == 1 and "No browser opened" in opened["alerts"][-1]
     assert _last_open_line().endswith(" dashboard not opened /")
+    text = deploy._OPEN_LOG.read_text()  # D-54 holds when no browser opened, too
+    assert "?" not in text and "k" + "=" not in text
+    assert deploy.dashboard_key() not in text
 
 
 def test_open_log_unwritable_path_does_not_raise(tmp_path, monkeypatch):
     monkeypatch.setattr(deploy, "_OPEN_LOG", tmp_path)  # a directory: open() fails
+    assert deploy._note_open("/", True) is None
+
+
+def test_open_log_unmakeable_folder_does_not_raise(tmp_path, monkeypatch):
+    (tmp_path / "state").write_text("")  # a file where the folder must go: mkdir fails
+    monkeypatch.setattr(deploy, "_OPEN_LOG", tmp_path / "state" / "open.log")
     assert deploy._note_open("/", True) is None
 
 

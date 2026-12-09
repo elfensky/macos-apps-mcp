@@ -8,9 +8,9 @@ surface may still shift between minor versions.
 
 ### Added
 
-- **Each open of the app logs the page it opened** (Phase 05.13). One line per open in
-  `~/.local/state/macos-apps-mcp/open.log`: the time, whether a browser opened the
-  dashboard, and the page path. The line never holds the URL query, so the page key never
+- **Each open of the app logs the page it opened** (Phase 05.13). One line per open that
+  reaches the browser call, in `~/.local/state/macos-apps-mcp/open.log`: the time, whether a
+  browser opened the dashboard, and the page path. The line never holds the URL query, so the page key never
   reaches the log.
 
 ### Fixed
