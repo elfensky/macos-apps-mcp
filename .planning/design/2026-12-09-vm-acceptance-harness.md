@@ -193,9 +193,11 @@ without writes. No GUI check, no Mail write.
 
 ## Delivery
 
-My call: new plans inside Phase 05.12, in a wave before plan 09 resumes, because plan 09
-depends on the harness ("bugs before features" keeps the phase first). The planner splits
-the work; a likely split: (1) the golden image maintenance script and fixtures, (2) the
+A phase of its own, inserted after Phase 05.12 (`/gsd-insert-phase`), planned with
+`/gsd-plan-phase <phase> --prd` and this design. Not new plans inside 05.12: the `--prd`
+path regenerates the phase's CONTEXT.md, and 05.12's holds its own decisions. Phase 05.12
+stays open: plan 09 resumes through the harness, then plan 10. The planner splits the work;
+a likely split: (1) the golden image maintenance script and fixtures, (2) the
 runner and the grants preflight, (3) the probe promotion and the `deploy.py` path log line,
 (4) the checks M10 to M17 and the opens, (5) the private M19 runner. Plan 09 then runs the
 harness instead of the sitting.
