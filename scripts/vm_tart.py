@@ -204,11 +204,17 @@ def _wait_daemon(dest: str, bound: int = 180) -> None:
     raise HarnessError(f"the daemon socket did not answer within {bound} s")
 
 
+class NoIdentityRoute(HarnessError):
+    """404 for /identity: the daemon is older than #568 (0.16.1 and before)."""
+
+
 def identity(dest: str) -> dict:
     """GET /identity from the guest daemon over its socket: {version, build} (#568)."""
     sock = "$HOME/" + REMOTE_SOCKET
     probe = f'/usr/bin/curl -s -m 5 --unix-socket "{sock}" http://localhost/identity'
     done = sh(dest, "sh", "-c", probe)
+    if "Not Found" in (done.stdout or ""):
+        raise NoIdentityRoute("the daemon has no /identity route")
     try:
         data = json.loads(done.stdout)
     except ValueError:

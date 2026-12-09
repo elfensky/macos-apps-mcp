@@ -44,7 +44,7 @@ class FakeGuest:
         self.fail_on: list[str] = []  # a `do` whose text holds one of these raises
         loop = "master 1 root 12u IPv4 0t0 TCP 127.0.0.1:{} (LISTEN)"
         self.lsof = {25: loop.format(25), 143: loop.format(143)}
-        self.stop_ok = True
+        self.kick_ok = True
         self.mail_before = ""
         self.mail_after = ""
         self.mail_read = "1"
@@ -60,8 +60,8 @@ class FakeGuest:
     def out(self, *cmd, timeout=60):
         if cmd[:3] == ("sudo", "-n", "lsof"):
             return self.lsof[int(cmd[4].split(":")[1])]
-        if cmd[0] == "sh" and "pgrep" in cmd[-1]:
-            return "" if self.stop_ok else None
+        if cmd[0] == "sh" and "kickstart" in cmd[-1]:
+            return "" if self.kick_ok else None
         if cmd[:2] == ("defaults", "export"):
             return self.mail_after
         if cmd[:3] == ("defaults", "read", "com.apple.mail"):
@@ -93,6 +93,8 @@ class FakeGuest:
             raise vm_tart.HarnessError("a guest command failed")
         if cmd[0] == "sh" and "defaults export com.apple.mail -" in cmd[2]:
             self.fs[cmd[-1]] = self.mail_before
+        if cmd[0] == "mv":
+            self.fs[cmd[2]] = self.fs.pop(cmd[1])
         if cmd[0] == "shasum":
             return f"{self.ctx.kit_sha}  kit"
         if cmd[0] == "plutil":
@@ -463,7 +465,7 @@ def test_manifest_missing_counts_false_as_set():
     [
         (None, False, (True, False)),
         (True, False, (True, False)),
-        (1, 0, (1, 0)),
+        (1, 0, None),
         (None, 0, None),
         ("x", "y", None),
     ],
@@ -528,43 +530,98 @@ def app_folder(tmp_path, stamp="abc1234 2026-12-09T00:00:00Z"):
     return app
 
 
-def test_install_stages_without_quarantine_after_stopping_the_agent(
-    ctx, tmp_path, monkeypatch
-):
-    g = FakeGuest(ctx)
-    staged = []
-    monkeypatch.setattr(vg, "_copy_app", lambda src, dst: staged.append(dst))
-    app = app_folder(tmp_path)
-    ops = make_ops(ctx, g, monkeypatch)
-    real_do = g.do
+def install_events(ctx, g, monkeypatch, app):
+    """Run `install` and return the ordered guest and driver events."""
+    events = []
+    real_do, real_out = g.do, g.out
 
     def do(*cmd, **kw):
+        events.append(" ".join(cmd))
         if cmd[:2] == ("ditto", "--noqtn"):
             g.fs[vg.BUILD_STAMP] = vg.stamp_of(app)
         return real_do(*cmd, **kw)
 
     g.do = do
+    g.out = lambda *cmd, **kw: events.append(" ".join(cmd)) or real_out(*cmd, **kw)
+    monkeypatch.setattr(vg, "_copy_app", lambda src, dst: events.append("copy"))
+    ops = make_ops(ctx, g, monkeypatch)
+    monkeypatch.setattr(
+        vg, "driver_run", lambda *a, **k: events.append("finder open") or (True, "")
+    )
     ops.reported["build"] = vg.stamp_of(app)
     ops.install(app)
-    assert staged == [ctx.stage / "macos-apps-mcp.app"]
-    verbs = [w[:2] for w in g.writes]
-    assert ("ditto", "--noqtn") in verbs
-    assert verbs.index(("sudo", "-n")) < verbs.index(("ditto", "--noqtn"))
-    assert not any("bootout" in " ".join(w) for w in g.writes)
+    return events
 
 
-def test_install_never_boots_the_agent_out(ctx, tmp_path, monkeypatch):
+def position(events, word):
+    return next(i for i, e in enumerate(events) if word in e)
+
+
+def test_install_replaces_the_app_first_then_restarts_the_daemon(
+    ctx, tmp_path, monkeypatch
+):
+    events = install_events(ctx, FakeGuest(ctx), monkeypatch, app_folder(tmp_path))
+    gone, put, kick = (
+        position(events, "rm -rf"),
+        position(events, "ditto --noqtn"),
+        position(events, "kickstart -k"),
+    )
+    assert position(events, "copy") < gone < put < kick
+    assert "finder open" not in events  # the kickstart answered
+    assert not any("bootout" in e or "pkill" in e for e in events)
+
+
+def test_install_opens_the_app_when_the_kickstart_fails(ctx, tmp_path, monkeypatch):
+    g = FakeGuest(ctx)
+    g.kick_ok = False
+    events = install_events(ctx, g, monkeypatch, app_folder(tmp_path))
+    assert position(events, "kickstart") < position(events, "finder open")
+
+
+def test_install_reads_the_build_through_doctor_when_identity_is_404(
+    ctx, tmp_path, monkeypatch
+):
+    app = app_folder(tmp_path)
     g = FakeGuest(ctx)
     asked = []
-    real_out = g.out
-    g.out = lambda *cmd, **kw: asked.append(" ".join(cmd)) or real_out(*cmd, **kw)
-    monkeypatch.setattr(vg, "_copy_app", lambda src, dst: None)
+
+    def no_route(dest):
+        raise vm_tart.NoIdentityRoute("404")
+
+    def doctor(dest, bound=60):
+        asked.append(bound)
+        return {"version": "0.16.1", "build": vg.stamp_of(app)}
+
+    monkeypatch.setattr(vm_tart, "doctor", doctor)
     ops = make_ops(ctx, g, monkeypatch)
-    app = app_folder(tmp_path)
-    ops.reported["build"] = vg.stamp_of(app)
+    monkeypatch.setattr(vm_tart, "identity", no_route)
+    monkeypatch.setattr(vg, "_copy_app", lambda src, dst: None)
+    real_do = g.do
+    g.do = lambda *c, **k: (
+        (
+            g.fs.__setitem__(vg.BUILD_STAMP, vg.stamp_of(app)),
+            real_do(*c, **k),
+        )[1]
+        if c[:2] == ("ditto", "--noqtn")
+        else real_do(*c, **k)
+    )
     ops.install(app)
-    assert any("pkill" in a for a in asked)
-    assert not any("launchctl" in a or "bootout" in a for a in asked)
+    assert asked == [60]  # time-bound
+    monkeypatch.setattr(
+        vm_tart, "doctor", lambda dest, bound=60: {"version": "0.16.1", "build": "old"}
+    )
+    with pytest.raises(vm_tart.HarnessError, match="does not report"):
+        ops._wait_build(vg.stamp_of(app), polls=2)
+
+
+def test_identity_404_is_its_own_error(monkeypatch):
+    monkeypatch.setattr(
+        vm_tart,
+        "_run",
+        lambda *a, **k: subprocess.CompletedProcess(a, 0, "Not Found", ""),
+    )
+    with pytest.raises(vm_tart.NoIdentityRoute):
+        vm_tart.identity("admin@vm.test")
 
 
 def test_install_fails_when_the_running_daemon_reports_another_build(
@@ -601,15 +658,6 @@ def test_install_refuses_a_path_that_could_empty_the_stage(ctx, tmp_path, monkey
     for bad in (tmp_path / "/", tmp_path / ".", tmp_path, tmp_path / "x"):
         with pytest.raises(vm_tart.HarnessError):
             ops.install(bad)
-
-
-def test_install_stops_when_the_old_daemon_will_not_stop(ctx, tmp_path, monkeypatch):
-    g = FakeGuest(ctx)
-    g.stop_ok = False
-    monkeypatch.setattr(vg, "_copy_app", lambda src, dst: None)
-    with pytest.raises(vm_tart.HarnessError, match="did not stop"):
-        make_ops(ctx, g, monkeypatch).install(app_folder(tmp_path))
-    assert not any(w[:3] == ("sudo", "-n", "rm") for w in g.writes)
 
 
 class DriverCalls:
@@ -750,16 +798,24 @@ def test_quote_problem_compares_the_live_setting_with_the_manifest(ctx):
     assert vg.quote_problem(g, {}) is None
 
 
-def test_quote_noise_keys_and_non_numbers_are_not_candidates():
+def test_quote_only_a_bool_key_is_a_candidate():
     changed = {
         "NSWindow Frame Settings": (None, 3),
         "NSToolbar": (None, True),
         "LastTab": ("a", "b"),
         "Blob": (None, b"x"),
         "SomeQuoteKey": (None, False),
-        "Count": (1, 2),
+        "TabIndex": (1, 2),
+        "FlagAsInt": (0, 1),
     }
-    assert sorted(vg.quote_candidates(changed)) == ["Count", "SomeQuoteKey"]
+    assert sorted(vg.quote_candidates(changed)) == ["SomeQuoteKey"]
+
+
+def test_candidates_print_name_and_old_to_new_values_only():
+    text = vg.candidate_text(
+        {"B": (True, False), "A": (None, True), "C": (b"x", False)}
+    )
+    assert text == "A: unset->True, B: True->False, C: ?->False"
 
 
 def test_quote_manual_ignores_window_noise_and_takes_a_named_key(
@@ -768,19 +824,21 @@ def test_quote_manual_ignores_window_noise_and_takes_a_named_key(
     monkeypatch.setattr(vg.time, "sleep", lambda s: None)
     g = FakeGuest(ctx)
     g.fs[f"{ctx.home}/acceptance/quote-before.plist"] = plist()
-    g.mail_after = plist(**{"NSWindow Frame": "1 2", "A": False, "B": 3})
+    g.mail_after = plist(**{"NSWindow Frame": "1 2", "A": False, "B": True, "Tab": 3})
     assert vg.quote(g, ctx, "manual") == 1
     out = capsys.readouterr().out
     assert "quote: 2 keys changed, need 1" in out
-    assert "changed keys: A, B" in out
+    assert "changed keys: A: unset->False, B: unset->True" in out
+    assert "Tab" not in out
     assert "NSWindow" not in out
     assert vg.quote(g, ctx, "manual", key="Q") == 1  # a key that did not change
+    assert vg.quote(g, ctx, "manual", key="Tab") == 1  # an int key is no checkbox
     assert vm_tart.MANIFEST not in g.fs
     assert vg.quote(g, ctx, "manual", key="A") == 0
     assert json.loads(g.fs[vm_tart.MANIFEST])["quote_key"] == "A"
 
 
-@pytest.mark.parametrize("after", [{}, {"A": 1, "B": 2}])
+@pytest.mark.parametrize("after", [{}, {"A": True, "B": False}])
 def test_quote_diff_that_is_not_one_key_names_the_keys_for_the_operator(
     ctx, monkeypatch, capsys, after
 ):
@@ -790,7 +848,7 @@ def test_quote_diff_that_is_not_one_key_names_the_keys_for_the_operator(
     assert vg._finish_quote(g, ctx) == 1
     out = capsys.readouterr().out
     assert f"quote: {len(after)} keys changed, need 1" in out
-    assert ("changed keys: A, B" in out) == (len(after) == 2)
+    assert ("changed keys: A: unset->True, B: unset->False" in out) == (len(after) == 2)
     assert vm_tart.MANIFEST not in g.fs
 
 
@@ -986,5 +1044,99 @@ def test_quote_manual_refuses_a_named_key_that_did_not_change(ctx, monkeypatch, 
     g.fs[f"{ctx.home}/acceptance/quote-before.plist"] = plist()
     g.mail_after = plist(Only=False)
     assert vg.quote(g, ctx, "manual", key="Other") == 1
-    assert "quote: the named key did not change" in capsys.readouterr().out
+    assert "quote: the named key is not a changed bool key" in capsys.readouterr().out
     assert vm_tart.MANIFEST not in g.fs
+
+
+def click_world(ctx, monkeypatch, press_line):
+    monkeypatch.setattr(vg.time, "sleep", lambda s: None)
+    monkeypatch.setattr(vg, "stage_proof", lambda c: None)
+    g = FakeGuest(ctx)
+    g.mail_before = plist()
+    g.mail_after = plist(QuoteKey=False, OtherFlag=True)  # two bool candidates
+    monkeypatch.setattr(
+        vg,
+        "run_proof",
+        lambda g_, c_, sub, *a: (
+            "quote-box: found value=1" if a[0] == "open" else press_line
+        ),
+    )
+    return g
+
+
+def test_click_that_unticked_the_box_asks_nothing_of_the_owner_when_the_diff_is_vague(
+    ctx, monkeypatch, capsys
+):
+    g = click_world(ctx, monkeypatch, "quote-click: before=1 after=0")
+    assert vg.quote(g, ctx, "click") == 1
+    out = capsys.readouterr().out
+    assert "the box is already unticked: do not click it" in out
+    assert "please untick" not in out
+    assert "--key NAME" in out
+
+
+@pytest.mark.parametrize("line", ["quote-click: before=1 after=1", "", "garbage"])
+def test_click_that_changed_nothing_still_asks_the_owner_to_untick(
+    ctx, monkeypatch, capsys, line
+):
+    g = click_world(ctx, monkeypatch, line)
+    assert vg.quote(g, ctx, "click") == 1
+    out = capsys.readouterr().out
+    assert "please untick" in out
+    assert "already unticked" not in out
+
+
+@pytest.mark.parametrize(
+    ("line", "changed"),
+    [
+        ("quote-click: before=1 after=0", True),
+        ("quote-click: before=0 after=1", True),
+        ("quote-click: before=1 after=1", False),
+        ("quote-click: no output", False),
+    ],
+)
+def test_press_changed_reads_the_press_line(line, changed):
+    assert vg.press_changed(line) is changed
+
+
+def test_seed_messages_are_written_in_tmp_then_moved_into_cur(ctx):
+    g = FakeGuest(ctx)
+    vg.seed_apply(g, ctx)
+    puts = [w[1] for w in g.writes if w[0] == "put"]
+    assert puts and all("/tmp/" in path and "/cur/" not in path for path in puts)
+    moves = [w for w in g.writes if w[0] == "mv"]
+    assert sorted(m[2] for m in moves) == sorted(vg._original_paths(ctx))
+    assert all("/tmp/" in m[1] for m in moves)
+    assert vg.seed_check(g, ctx) is True
+
+
+@pytest.mark.parametrize(
+    ("on", "want"),
+    [
+        (True, 1),
+        (False, 0),
+        (1, 1),
+        (0, 0),
+        ("True", 1),
+        ("False", 0),
+        ("1", 1),
+        ("0", 0),
+    ],
+)
+def test_quote_on_accepts_old_manifest_spellings(on, want):
+    assert vg.on_value(on) == want
+
+
+@pytest.mark.parametrize("bad", [2, "yes", None, "true", 1.5])
+def test_quote_on_refuses_anything_else(bad):
+    with pytest.raises(vm_tart.HarnessError):
+        vg.on_value(bad)
+
+
+def test_quote_problem_reads_an_old_text_manifest_and_flags_a_bad_one(ctx):
+    g = FakeGuest(ctx)
+    g.mail_read = "1"
+    assert vg.quote_problem(g, {"quote_key": "K", "quote_on": "True"}) is None
+    g.mail_read = "0"
+    assert "differs" in vg.quote_problem(g, {"quote_key": "K", "quote_on": "True"})
+    assert "not a bool" in vg.quote_problem(g, {"quote_key": "K", "quote_on": "maybe"})

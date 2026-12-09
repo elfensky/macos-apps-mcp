@@ -194,12 +194,43 @@ def manifest_missing(have: dict, keys: tuple[str, ...]) -> list[str]:
 
 def quote_candidates(changed: dict) -> dict:
     """The changed keys that can be the quote switch: no NS* window or toolbar state,
-    and a bool or int value (a string or data key is never a checkbox)."""
+    and a bool value. A checkbox writes a bool; an int key (a tab index) moves when
+    Settings opens, and a string or data key is never a checkbox."""
     return {
         k: v
         for k, v in changed.items()
-        if not k.startswith("NS") and isinstance(v[1], int)  # a bool is an int
+        if not k.startswith("NS") and isinstance(v[1], bool)
     }
+
+
+def press_changed(text: str) -> bool:
+    """True when the press line `quote-click: before=<v> after=<w>` shows a change."""
+    seen = re.search(r"before=(\S+) after=(\S+)", text)
+    return bool(seen) and seen[1] != seen[2]
+
+
+def candidate_text(changed: dict) -> str:
+    """`name: old->new` per key (key names and bool values only; operator output)."""
+
+    def shown(value) -> str:
+        return (
+            "unset" if value is None else str(value) if isinstance(value, bool) else "?"
+        )
+
+    return ", ".join(
+        f"{k}: {shown(v[0])}->{shown(v[1])}" for k, v in sorted(changed.items())
+    )
+
+
+def on_value(on) -> int:
+    """The stored `quote_on` as 0 or 1. An old manifest may hold the text "True"."""
+    if isinstance(on, bool | int) and on in (0, 1):
+        return int(on)
+    if on in ("True", "1"):
+        return 1
+    if on in ("False", "0"):
+        return 0
+    raise HarnessError("the manifest quote_on is not a bool")
 
 
 def quote_values(was, now):
@@ -209,8 +240,6 @@ def quote_values(was, now):
     """
     if isinstance(now, bool):
         return (not now, now)
-    if isinstance(now, int) and isinstance(was, int):
-        return (was, now)
     return None
 
 
@@ -643,9 +672,13 @@ def seed_apply(g: Guest, c: Ctx) -> None:
     for who in ("test", "sig"):
         base = c.maildir(who)
         g.do("mkdir", "-p", f"{base}/cur", f"{base}/new", f"{base}/tmp")
-    test_path, sig_path = _original_paths(c)
-    g.put(test_path, fixture("test-original.eml"))
-    g.put(sig_path, fixture("signature-original.eml"))
+    for path, name in zip(
+        _original_paths(c), ("test-original.eml", "signature-original.eml"), strict=True
+    ):
+        base, leaf = path.rsplit("/cur/", 1)
+        held = f"{base}/tmp/{leaf}"  # Maildir rule: write in tmp/, then move to cur/
+        g.put(held, fixture(name))
+        g.do("mv", held, path)
 
 
 def _bulk_count(g: Guest, c: Ctx) -> int:
@@ -868,12 +901,12 @@ def quote_problem(g: Guest, have: dict) -> str | None:
     key, on = have.get("quote_key"), have.get("quote_on")
     if not key or on is None:
         return None  # the missing manifest field is reported on its own
+    try:
+        want = str(on_value(on))
+    except HarnessError as exc:
+        return str(exc)
     shown = g.out("defaults", "read", "com.apple.mail", key)
-    return (
-        None
-        if shown == str(int(on))
-        else "Mail quote setting differs from the manifest"
-    )
+    return None if shown == want else "Mail quote setting differs from the manifest"
 
 
 def run_check(g: Guest, c: Ctx, scripted_only: bool = False) -> int:
@@ -999,30 +1032,36 @@ class Ops:
         if staged.parent != self.c.stage:
             raise HarnessError("the staged build must sit in the stage folder")
         _copy_app(app, staged)
-        # stop the agent first: replacing the app under a running daemon, then opening
-        # it, can reactivate the old process and pass the wait against the old daemon
-        pattern = "[m]acos-apps-mcp.app/Contents/MacOS"
-        # no launchctl bootout: it unloads the agent, and the open-after-update path
-        # (#568) restarts only a job that is still loaded
-        stop = f'pkill -f "{pattern}" 2>/dev/null; sleep 2; ! pgrep -f "{pattern}"'
-        if g.out("sh", "-c", stop) is None:
-            raise HarnessError("the old daemon did not stop")
+        # an update (docs/DAEMON.md): replace the bundle while the old daemon runs,
+        # then restart the daemon. No bootout (it unloads the agent), no pkill (the
+        # job's KeepAlive restarts the old code at once).
         g.do("sudo", "-n", "rm", "-rf", vm_tart.APP)
         g.do("ditto", "--noqtn", self.c.share(app.name), vm_tart.APP)
-        bundle = TARGET_IDS["Finder"]
-        driver_run(
-            g, f'tell application id "{bundle}" to open POSIX file "{vm_tart.APP}"'
-        )
+        kick = f'launchctl kickstart -k "gui/$(id -u)/{vm_tart.BUNDLE_ID}"'
+        if g.out("sh", "-c", kick) is None:  # the open-after-update path (#568)
+            bundle = TARGET_IDS["Finder"]
+            script = (
+                f'tell application id "{bundle}" to open POSIX file "{vm_tart.APP}"'
+            )
+            driver_run(g, script)
         vm_tart._wait_daemon(self.dest)
         self._wait_build(want)
         say("old-build: done")
+
+    def _running_build(self) -> str | None:
+        """The build the RUNNING daemon reports: GET /identity, or doctor() when the
+        daemon is older than #568 and answers 404."""
+        try:
+            return vm_tart.identity(self.dest).get("build")
+        except vm_tart.NoIdentityRoute:
+            return vm_tart.doctor(self.dest, 60).get("build")
 
     def _wait_build(self, want: str, polls: int = 24) -> None:
         """The RUNNING daemon reports the installed build (a stamp file would not show
         an old process that kept running)."""
         for _ in range(polls):
             try:
-                got = vm_tart.identity(self.dest).get("build")
+                got = self._running_build()
             except HarnessError:
                 got = None
             if got == want or not want:
@@ -1223,13 +1262,13 @@ def _finish_quote(g: Guest, c: Ctx, key: str | None = None) -> int:
     changed = quote_candidates(_plist_diff(before, _mail_defaults(g)))
     if key:
         if key not in changed:
-            say("quote: the named key did not change")
-            operator("changed keys: " + ", ".join(sorted(changed)))
+            say("quote: the named key is not a changed bool key")
+            operator("changed keys: " + candidate_text(changed))
             return 1
         changed = {key: changed[key]}
     if len(changed) != 1:
         say(f"quote: {len(changed)} keys changed, need 1")
-        operator("changed keys: " + ", ".join(sorted(changed)))  # names only
+        operator("changed keys: " + candidate_text(changed))
         if len(changed) > 1:
             operator("choose one: run the manual phase again with --key NAME")
         return 1
@@ -1257,15 +1296,7 @@ def _finish_quote(g: Guest, c: Ctx, key: str | None = None) -> int:
         time.sleep(1)
     else:
         raise HarnessError("Mail did not quit: the key was not written")
-    kind, text = (
-        ("-bool", "true" if on else "false")
-        if isinstance(on, bool)
-        else (
-            "-int",
-            str(on),
-        )
-    )
-    g.do("defaults", "write", "com.apple.mail", key, kind, text)
+    g.do("defaults", "write", "com.apple.mail", key, "-bool", "true" if on else "false")
     if g.out("defaults", "read", "com.apple.mail", key) != str(int(on)):
         say("quote: the key did not read back")
         return 1
@@ -1293,10 +1324,14 @@ def quote(g: Guest, c: Ctx, phase: str = "click", key: str | None = None) -> int
     time.sleep(2)
     # the snapshot is taken with Settings open at Composing: opening it moves keys
     _snapshot(g, saved)
-    say(run_proof(g, c, "mail-quote", "press").strip() or "quote-click: no output")
+    pressed = run_proof(g, c, "mail-quote", "press").strip()
+    say(pressed or "quote-click: no output")
     time.sleep(3)
     code = _finish_quote(g, c)
-    if code:
+    if code and press_changed(pressed):
+        # a second click by the owner would tick the box again
+        operator("the box is already unticked: do not click it; run the manual phase")
+    elif code:
         operator(f"next: {next_text('quote-click')}")
     return code
 
