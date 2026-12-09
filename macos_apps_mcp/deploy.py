@@ -34,7 +34,7 @@ _CLI_LINK = Path.home() / ".local/bin/macos-apps-mcp"
 # Present from a first open's registration until its dialog pass ends: a first open
 # that failed half-way runs again. Tests patch the constant (tests/conftest.py).
 _SETUP_PENDING_FILE = Path.home() / ".local/state/macos-apps-mcp/setup_pending"
-# One line per open of the app. Tests patch the constant.
+# One line per open of the app that reaches the browser call. Tests patch the constant.
 _OPEN_LOG = Path.home() / ".local/state/macos-apps-mcp/open.log"
 _TCC_DB = Path.home() / "Library/Application Support/com.apple.TCC/TCC.db"
 # FDA (kTCCServiceSystemPolicyAllFiles) rows live in the SYSTEM db, not the user one
