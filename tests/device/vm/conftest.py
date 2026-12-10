@@ -20,29 +20,19 @@ key); 10 m10, open-finder, m12; 20 open-dock, open-spotlight; 30 m13; 32 m14; 34
 
 from __future__ import annotations
 
-import os
-
 import pytest
 
-from scripts import vm_golden, vm_tart
+from scripts import vm_golden
 from scripts.vm_tart import HarnessError
 from tests.device.conftest import HOST, MARKER
 from tests.device.guard import Guard
-from tests.device.vm.session import VmSession
+from tests.device.vm.session import VmSession, vm_gate
 
 
 @pytest.fixture(scope="session", autouse=True)
 def _vm_gate() -> None:
     """Session scope, so it runs before the session fixtures that touch the guest."""
-    if os.environ.get("MACOS_APPS_VM") != "1":
-        pytest.skip("vm tests skip unless the runner sets MACOS_APPS_VM=1")
-    if not os.environ.get("MACOS_APPS_DEVICE_SSH"):
-        raise HarnessError(
-            "MACOS_APPS_VM=1 needs MACOS_APPS_DEVICE_SSH: a vm test never acts on "
-            "the Mac that runs pytest"
-        )
-    if os.environ.get("MACOS_APPS_VM_NAME") in (vm_tart.GOLDEN, vm_tart.PRE_SITTING):
-        raise HarnessError("a vm test never runs against the golden image (D-13)")
+    vm_gate()
 
 
 @pytest.fixture(scope="session")

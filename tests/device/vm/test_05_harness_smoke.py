@@ -11,7 +11,12 @@ from scripts import vm_tart
 from scripts.vm_tart import HarnessError
 from tests.device.vm.driver import Driver
 from tests.device.vm.probe_run import probe
-from tests.device.vm.session import build_stamp, ensure_installed, identity
+from tests.device.vm.session import (
+    build_stamp,
+    ensure_installed,
+    identity,
+    screenshot,
+)
 
 pytestmark = [pytest.mark.device, pytest.mark.vm]
 
@@ -45,3 +50,7 @@ def test_harness_smoke(vm, guard):
     # the upgrade route to build 1 (last: it restarts the daemon)
     assert ensure_installed(vm, ("build1",)) == "build1"
     assert identity(vm).get("build") == build_stamp(vm, vm.build1)
+
+    # the host captures the clone's window; no page key may be in it (D-54)
+    shot = screenshot(vm, "harness-smoke")
+    assert shot is not None and shot.stat().st_size > 0, "screenshot"

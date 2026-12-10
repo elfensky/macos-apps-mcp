@@ -80,7 +80,8 @@ def _vm_refusal(tool: str, args: dict, tier: str | None, owned: Owned):
         mid = args.get("message_id")
         if mid not in owned.mail:
             return "only a reply to a message that this session owns"
-        if tool == "mail_reply" or args.get("dry_run", True):
+        # `is True`: a string "false" reads as False in the tool, never as a dry run
+        if tool == "mail_reply" or args.get("dry_run", True) is True:
             return None
         if owned.address and owned.previews.get(mid) == (owned.address.lower(),):
             return None

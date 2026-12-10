@@ -168,3 +168,46 @@ def test_ensure_installed_needs_the_build_before_any_guest_command():
     with pytest.raises(HarnessError, match="build1 is not set"):
         ensure_installed(vm, ("build1",))
     assert calls == []
+
+
+def test_the_preview_record_keeps_cc_and_bcc():
+    g = Guard(Path("/nonexistent.sock"), "M", ME)
+    g.owned.vm = True
+    g.owned.mail.add(MID)
+    preview = {"dry_run": True, "would_send": {"to": [ME], "cc": [OTHER], "bcc": []}}
+    g._record("reply_all", preview, {"message_id": MID})
+    assert g.owned.previews[MID] == tuple(sorted((ME, OTHER)))
+    real = {"message_id": MID, "mailbox": "INBOX", "body": "M", "dry_run": False}
+    assert refusal("reply_all", real, "send", g.owned)
+
+
+def test_only_a_real_true_counts_as_a_dry_run():
+    owned = vm_owned()
+    for value in ("false", "true", 0, 1, None):
+        args = {"message_id": MID, "mailbox": "INBOX", "body": "M", "dry_run": value}
+        assert refusal("reply_all", args, "send", owned), value
+
+
+def test_the_installed_shim_client_passes_the_guard():
+    import asyncio
+
+    from tests.device.vm.session import GuardedClient
+
+    seen: list = []
+
+    class Raw:
+        async def call_tool(self, tool, args, **kw):
+            seen.append(tool)
+            return "ok"
+
+    client = GuardedClient(Raw(), vm_owned())
+    assert asyncio.run(client.call_tool("doctor", {"request": False})) == "ok"
+    assert asyncio.run(client.call_tool("mail_index_bodies", {"rebuild": True})) == "ok"
+    for tool, args in (
+        ("doctor", {"request": True}),
+        ("trash_mail", {"ids": "<x>", "mailbox": "INBOX", "dry_run": False}),
+        ("create_draft", {"to": OTHER, "subject": "M x"}),
+    ):
+        with pytest.raises(AssertionError, match="device guard refused"):
+            asyncio.run(client.call_tool(tool, args))
+    assert seen == ["doctor", "mail_index_bodies"]
