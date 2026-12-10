@@ -87,6 +87,22 @@ def _case_value(fail: ET.Element | None, skip: ET.Element | None) -> str:
     return "passed"
 
 
+def _harness_names() -> set[str]:
+    """HarnessError and its subclasses (NoIdentityRoute): the exception names that
+    mark a broken VM, grant or fixture in a failure message."""
+    names, todo = set(), [HarnessError]
+    while todo:
+        cls = todo.pop()
+        names.add(cls.__name__)
+        todo += cls.__subclasses__()
+    return names
+
+
+def _is_harness(message: str) -> bool:
+    head = message.split(":", 1)[0].strip().rsplit(".", 1)[-1]
+    return "HarnessError" in message or head in _harness_names()
+
+
 def _key_value(values: list[str]) -> str:
     """One key over its test cases: a failure, else a kept skip, else passed."""
     if not values:
@@ -121,10 +137,15 @@ def results(junit_text: str) -> tuple[dict[str, str], str | None]:
     harness: str | None = None
     values: dict[str, list[str]] = {k: [] for k in KEYS}
     for item in cases:
-        name = (item.get("name") or "").split("[", 1)[0]
+        if not item.get("name"):
+            # pytest.exit(), a KeyboardInterrupt or a SIGINT ends the session and
+            # leaves a <testcase> with no name: the run is partial (D-06)
+            harness = harness or "the pytest session ended early"
+            continue
+        name = item.get("name", "").split("[", 1)[0]
         err, fail, skip = (item.find(t) for t in ("error", "failure", "skipped"))
         if err is not None or (
-            fail is not None and "HarnessError" in (fail.get("message") or "")
+            fail is not None and _is_harness(fail.get("message") or "")
         ):
             # `err or fail` would be wrong: an Element with no children is falsy
             node = err if err is not None else fail
@@ -264,18 +285,20 @@ def evidence_problem(path: Path) -> str | None:
 
 # --- the run -------------------------------------------------------------------------
 
-_STATE: dict = {"reason": None, "child": None}
+_STATE: dict = {"reason": None, "child": None, "cleanup": False}
+SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
 def on_signal(signum, frame) -> None:
-    """SIGINT or SIGTERM: end the pytest child; the run writes `interrupted` and keeps
-    the clone. Only the first signal raises, so the clean-up is not cut short."""
+    """SIGINT, SIGTERM or SIGHUP: end the pytest child; the run writes `interrupted`
+    and keeps the clone. Only the first signal before the clean-up raises; during the
+    clean-up a signal is only recorded, so `down` always finishes."""
     first = _STATE["reason"] is None
     _STATE["reason"] = INTERRUPTED
     child = _STATE["child"]
     if child is not None and child.poll() is None:
         child.terminate()
-    if first:
+    if first and not _STATE["cleanup"]:
         raise HarnessError(INTERRUPTED)
 
 
@@ -394,8 +417,11 @@ def grants_check(dest: str) -> None:
         raise HarnessError(f"grants missing or a prompt is pending: {summary}")
 
 
-def run_pytest(evidence: Path, env: dict[str, str], select: str | None = None) -> str:
-    """`pytest -m vm` in a child with the environment contract. Returns the JUnit."""
+def run_pytest(
+    evidence: Path, env: dict[str, str], select: str | None = None
+) -> tuple[str, int]:
+    """`pytest -m vm` in a child with the environment contract.
+    Returns the JUnit text and the exit code of pytest."""
     junit = evidence / "vm-junit.xml"
     argv = ["uv", "run", "pytest", "-m", "vm", "-q", f"--junitxml={junit}"]
     if select:
@@ -416,7 +442,15 @@ def run_pytest(evidence: Path, env: dict[str, str], select: str | None = None) -
             raise
         finally:
             _STATE["child"] = None
-    return junit.read_text() if junit.is_file() else ""
+    return (junit.read_text() if junit.is_file() else ""), child.returncode
+
+
+def pytest_problem(code: int) -> str | None:
+    """pytest exits 0 (all passed), 1 (a test failed) or 5 (none collected) after a
+    whole session; any other code (2 interrupted, 3 internal, 4 usage) is partial."""
+    if code in (0, 1):
+        return None
+    return NO_TEST if code == 5 else f"pytest exited {code}"
 
 
 def child_env(dest: str, name: str, evidence: Path) -> dict[str, str]:
@@ -434,7 +468,7 @@ def child_env(dest: str, name: str, evidence: Path) -> dict[str, str]:
 
 
 def run(args: argparse.Namespace) -> int:
-    _STATE.update(reason=None, child=None)
+    _STATE.update(reason=None, child=None, cleanup=False)
     started = now_text()
     evidence = Path(args.evidence).expanduser().absolute()
     lines: dict[str, str] = {}
@@ -447,8 +481,11 @@ def run(args: argparse.Namespace) -> int:
         if problem:
             raise HarnessError(problem)
         b1 = read_build(Path(args.build1), "build 1")
+        builds = (b1, "")
         if args.build2:
             builds = (b1, read_build(Path(args.build2), "build 2"))
+            if builds[1] == b1:  # D-32: M11 needs a build change
+                raise HarnessError("build 2 has the build stamp of build 1")
         problem = vm_tart.golden_problem(
             vm_tart.parse_list(vm_tart.tart("list", "--format", "json").stdout)
         )
@@ -479,7 +516,9 @@ def run(args: argparse.Namespace) -> int:
         golden_dr_check(dest, dr1)
         grants_check(dest)
         env = child_env(dest, name, evidence)
-        lines, harness = results(run_pytest(evidence, env, args.select))
+        junit, code = run_pytest(evidence, env, args.select)
+        lines, harness = results(junit)
+        harness = harness or pytest_problem(code)
         if args.select and harness is None:
             harness = PARTIAL
     except HarnessError as exc:
@@ -487,16 +526,22 @@ def run(args: argparse.Namespace) -> int:
     except Exception as exc:  # a bug must never leave `harness: ok` behind
         harness = _STATE["reason"] or f"the runner failed: {type(exc).__name__}"
     finally:
-        if record is not None:
-            write_record(record, lines, builds, started, now_text(), harness)
-            print(f"record: {record}")  # operator output, never recorded
-        print(harness_line(harness))
-        if name is not None:
+        _STATE["cleanup"] = True  # from here a signal is recorded, never raised
+        ended = now_text()
+        if name is not None:  # the clone first: a failed record must not strand it
             try:
                 vm_tart.down(name, keep=args.keep or harness is not None)
-            except HarnessError as exc:
-                print(harness_line(f"the clone was not cleaned up: {exc}"))
-                harness = harness or "clean-up"
+            except Exception as exc:
+                why = str(exc) if isinstance(exc, HarnessError) else type(exc).__name__
+                harness = harness or f"the clone was not cleaned up: {why}"
+        harness = harness or _STATE["reason"]
+        if record is not None:
+            try:
+                write_record(record, lines, builds, started, ended, harness)
+                print(f"record: {record}")  # operator output, never recorded
+            except OSError as exc:
+                harness = harness or f"the record was not written: {type(exc).__name__}"
+        print(harness_line(harness))
     return exit_code(settle(lines, harness), harness)
 
 
@@ -522,8 +567,8 @@ def main(argv: list[str] | None = None) -> int:
         return results_from(args.results_from)
     if not args.build1 or not args.evidence:
         ap.error("--build1 and --evidence are required")
-    signal.signal(signal.SIGINT, on_signal)
-    signal.signal(signal.SIGTERM, on_signal)
+    for sig in SIGNALS:
+        signal.signal(sig, on_signal)
     return run(args)
 
 

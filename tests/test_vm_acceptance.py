@@ -1,6 +1,7 @@
 """The acceptance runner of the VM harness: the JUnit mapping, the record, grammar."""
 
 import re
+from pathlib import Path
 
 import pytest
 
@@ -301,7 +302,7 @@ def test_has_query_fails_closed_on_an_empty_url():
 @pytest.fixture
 def fake_run(monkeypatch, tmp_path):
     """Every step of the run passes; a test makes one step do something else."""
-    seen: dict[str, list] = {"up": [], "down": [], "pytest": [], "build2": []}
+    seen: dict = {"up": [], "down": [], "pytest": [], "build2": [], "signals": []}
     vms = [{"Name": "mcp-golden", "State": "stopped", "Running": False}]
 
     def tart(*args, timeout=120):
@@ -316,7 +317,8 @@ def fake_run(monkeypatch, tmp_path):
 
     def run_pytest(evidence, env, select=None):
         seen["pytest"].append((env, select))
-        return suite(*(case(f"test_{k.replace('-', '_')}") for k in vm_tart.KEYS))
+        junit = suite(*(case(f"test_{k.replace('-', '_')}") for k in vm_tart.KEYS))
+        return seen.get("junit", junit), seen.get("code", 0)
 
     def ok(*args, **kwargs):
         return None
@@ -326,7 +328,11 @@ def fake_run(monkeypatch, tmp_path):
     monkeypatch.setattr(
         vm_tart, "down", lambda name, keep=False: seen["down"].append(keep)
     )
-    monkeypatch.setattr(vm_acceptance, "read_build", lambda app, label: "abc1234 t")
+    stamps = {"build 1": "abc1234 t", "build 2": "abc1234 v"}
+    monkeypatch.setattr(vm_acceptance, "read_build", lambda app, label: stamps[label])
+    monkeypatch.setattr(
+        vm_acceptance.signal, "signal", lambda sig, h: seen["signals"].append(sig)
+    )
     monkeypatch.setattr(
         vm_acceptance, "sign_facts", lambda app, label: ("TEAM", "designated => x", "i")
     )
@@ -343,6 +349,7 @@ def fake_run(monkeypatch, tmp_path):
     monkeypatch.setattr(vm_acceptance, "grants_check", ok)
     monkeypatch.setattr(vm_acceptance, "run_pytest", run_pytest)
     seen["vms"] = vms
+    seen["stamps"] = stamps
     seen["evidence"] = tmp_path / "ev"
     return seen
 
@@ -437,7 +444,7 @@ def test_main_interrupted(fake_run, monkeypatch):
 
     def interrupted(evidence, env, select=None):
         vm_acceptance.on_signal(signal.SIGTERM, None)
-        return ""
+        return "", -15
 
     monkeypatch.setattr(vm_acceptance, "run_pytest", interrupted)
     assert vm_acceptance.main(argv(fake_run)) == 2
@@ -449,12 +456,12 @@ def test_main_interrupted(fake_run, monkeypatch):
 def test_on_signal_sets_the_reason():
     import signal
 
-    vm_acceptance._STATE.update(reason=None, child=None)
+    vm_acceptance._STATE.update(reason=None, child=None, cleanup=False)
     with pytest.raises(vm_tart.HarnessError):
         vm_acceptance.on_signal(signal.SIGINT, None)
     assert vm_acceptance._STATE["reason"] == "interrupted"
     vm_acceptance.on_signal(signal.SIGINT, None)  # a second signal does not raise
-    vm_acceptance._STATE.update(reason=None, child=None)
+    vm_acceptance._STATE.update(reason=None, child=None, cleanup=False)
 
 
 def test_results_from(tmp_path, capsys):
@@ -467,3 +474,323 @@ def test_results_from(tmp_path, capsys):
     assert out[-1] == "harness: ok"
     assert vm_acceptance.main(["--results-from", str(tmp_path / "none.xml")]) == 2
     assert capsys.readouterr().out.splitlines()[-1] == "harness: error: no vm test ran"
+
+
+# --- probe review of PR 677: a partial session, the clean-up, the stamps ----------
+
+# Real shapes (pytest 9, 2026-12-10): pytest.exit() or a KeyboardInterrupt in a
+# test leaves the finished cases and one <testcase> with no name; pytest exits 2.
+PARTIAL_JUNIT = (
+    '<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests">'
+    '<testsuite name="pytest" errors="0" failures="0" skipped="0" tests="1">'
+    '<testcase classname="" name="test_m10_ok" time="0.000" />'
+    '<testcase time="0.000" /></testsuite></testsuites>'
+)
+
+
+def test_results_a_testcase_with_no_name_is_a_partial_session():
+    lines, harness = vm_acceptance.results(PARTIAL_JUNIT)
+    assert harness == "the pytest session ended early"
+    assert lines["m10"] == "not run"
+
+
+@pytest.mark.parametrize(
+    ("code", "problem"),
+    [(0, None), (1, None), (2, "pytest exited 2"), (3, "pytest exited 3")],
+)
+def test_pytest_problem(code, problem):
+    assert vm_acceptance.pytest_problem(code) == problem
+    assert vm_acceptance.pytest_problem(5) == "no vm test ran"
+
+
+def test_main_pytest_exit_code_2_is_a_harness_error(fake_run):
+    fake_run["code"] = 2  # all 14 cases passed in the JUnit, but the session broke
+    assert vm_acceptance.main(argv(fake_run)) == 2
+    out = (fake_run["evidence"] / "vm-results.md").read_text()
+    assert out.endswith("harness: error: pytest exited 2\n")
+    assert ": passed" not in out
+
+
+def test_main_partial_junit_is_a_harness_error(fake_run):
+    fake_run["junit"], fake_run["code"] = PARTIAL_JUNIT, 2
+    assert vm_acceptance.main(argv(fake_run)) == 2
+    out = (fake_run["evidence"] / "vm-results.md").read_text()
+    assert out.endswith("harness: error: the pytest session ended early\n")
+
+
+def test_results_from_partial_junit(tmp_path, capsys):
+    junit = tmp_path / "j.xml"
+    junit.write_text(PARTIAL_JUNIT)
+    assert vm_acceptance.main(["--results-from", str(junit)]) == 2
+    out = capsys.readouterr().out
+    assert out.splitlines()[-1] == "harness: error: the pytest session ended early"
+
+
+def test_main_refuses_build2_with_the_stamp_of_build1(fake_run, capsys):
+    fake_run["stamps"]["build 2"] = fake_run["stamps"]["build 1"]
+    assert vm_acceptance.main(argv(fake_run, "--build2", "/b2.app")) == 2
+    assert "build 2 has the build stamp of build 1" in capsys.readouterr().out
+    assert fake_run["up"] == []
+    assert not fake_run["evidence"].exists()
+
+
+def test_main_record_keeps_build1_when_build2_fails(fake_run, monkeypatch):
+    def broken(build1, dest, identity, now):
+        raise vm_tart.HarnessError("build 2 could not be re-signed")
+
+    monkeypatch.setattr(vm_acceptance, "make_build2", broken)
+    assert vm_acceptance.main(argv(fake_run)) == 2
+    out = (fake_run["evidence"] / "vm-results.md").read_text()
+    assert "build1: abc1234 t\nbuild2: unread\n" in out
+
+
+def test_main_signal_during_the_clean_up_does_not_stop_down(fake_run, monkeypatch):
+    import signal
+
+    def down(name, keep=False):
+        vm_acceptance.on_signal(signal.SIGTERM, None)  # must not raise
+        fake_run["down"].append(keep)
+
+    monkeypatch.setattr(vm_tart, "down", down)
+    assert vm_acceptance.main(argv(fake_run)) == 2
+    assert fake_run["down"] == [False]
+    out = (fake_run["evidence"] / "vm-results.md").read_text()
+    assert out.endswith("harness: error: interrupted\n")
+
+
+def test_main_failed_down_is_in_the_record_and_one_harness_line(
+    fake_run, monkeypatch, capsys
+):
+    def down(name, keep=False):
+        raise vm_tart.HarnessError("tart stop failed")
+
+    monkeypatch.setattr(vm_tart, "down", down)
+    assert vm_acceptance.main(argv(fake_run)) == 2
+    out = (fake_run["evidence"] / "vm-results.md").read_text()
+    assert out.endswith(
+        "harness: error: the clone was not cleaned up: tart stop failed\n"
+    )
+    printed = capsys.readouterr().out.splitlines()
+    assert [ln for ln in printed if ln.startswith("harness:")] == [
+        "harness: error: the clone was not cleaned up: tart stop failed"
+    ]
+
+
+def test_main_failed_record_still_runs_down(fake_run, monkeypatch, capsys):
+    def broken(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(vm_acceptance, "write_record", broken)
+    assert vm_acceptance.main(argv(fake_run)) == 2
+    assert fake_run["down"] == [False]
+    out = capsys.readouterr().out.splitlines()
+    assert out[-1] == "harness: error: the record was not written: OSError"
+
+
+def test_main_installs_the_signal_handlers(fake_run):
+    import signal
+
+    vm_acceptance.main(argv(fake_run))
+    assert set(fake_run["signals"]) == {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
+
+
+def test_main_select_keeps_a_real_harness_reason(fake_run):
+    fake_run["junit"] = suite(case("test_m10_x", error("boom")))
+    assert vm_acceptance.main(argv(fake_run, "--select", "m10")) == 2
+    out = (fake_run["evidence"] / "vm-results.md").read_text()
+    assert out.endswith("harness: error: boom\n")
+
+
+def test_main_refuses_another_team_before_any_clone(fake_run, monkeypatch, capsys):
+    facts = iter([("T1", "designated => a", "i"), ("T2", "designated => a", "i")])
+    monkeypatch.setattr(vm_acceptance, "sign_facts", lambda app, label: next(facts))
+    assert vm_acceptance.main(argv(fake_run)) == 2
+    assert "build 2 has another team" in capsys.readouterr().out
+    assert fake_run["up"] == []
+
+
+def test_results_a_harness_error_subclass_is_a_harness_error():
+    message = "scripts.vm_tart.NoIdentityRoute: the daemon has no /identity route"
+    lines, harness = vm_acceptance.results(suite(case("test_m10_x", failure(message))))
+    assert harness == message
+    assert lines["m10"] == "not run"
+
+
+def test_results_a_failure_wins_over_a_kept_skip():
+    exercised = skipped("not exercised: no send")
+    lines, _ = vm_acceptance.results(
+        suite(case("test_m17_a", exercised), case("test_m17_b", failure("rows: 2")))
+    )
+    assert lines["m17"] == "failed: rows: 2"
+
+
+def test_results_not_available_text_passes_public_line():
+    text = suite(case("test_m12_x", skipped("not available: index of a@vm.test")))
+    lines, _ = vm_acceptance.results(text)
+    assert lines["m12"] == "not available: " + vm_tart.WITHHELD
+
+
+def test_write_record_tail_lines_pass_public_line(tmp_path):
+    path = tmp_path / "vm-results.md"
+    lines = dict.fromkeys(vm_tart.KEYS, "not run")
+    vm_acceptance.write_record(path, lines, ("x@vm.test", "b"), "s", "e", None)
+    assert f"build1: {vm_tart.WITHHELD}\n" in path.read_text()
+
+
+def test_child_env_contract():
+    env = vm_acceptance.child_env("admin@vm", "mcp-run-20261210-000000", Path("/e"))
+    assert env["MACOS_APPS_VM_NAME"] == "mcp-run-20261210-000000"
+    assert env["MACOS_APPS_VM_BUILD1"].endswith("/build1/macos-apps-mcp.app")
+    assert env["MACOS_APPS_VM_BUILD2"].endswith("/build2/macos-apps-mcp.app")
+    assert env["MACOS_APPS_VM_EVIDENCE"] == "/e"
+
+
+def test_on_signal_ends_the_pytest_child():
+    import signal
+
+    class Child:
+        ended = False
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            Child.ended = True
+
+    vm_acceptance._STATE.update(reason=None, child=Child(), cleanup=False)
+    with pytest.raises(vm_tart.HarnessError):
+        vm_acceptance.on_signal(signal.SIGTERM, None)
+    assert Child.ended
+    vm_acceptance._STATE.update(reason=None, child=None, cleanup=False)
+
+
+# --- the start checks and the preflight, each alone ---------------------------------
+
+
+def test_run_pytest_passes_select_as_k(tmp_path, monkeypatch):
+    seen = []
+
+    class Popen:
+        returncode = 1
+
+        def __init__(self, argv, **kwargs):
+            seen.append(argv)
+            (tmp_path / "vm-junit.xml").write_text(suite())
+
+        def wait(self, timeout=None):
+            return 1
+
+    monkeypatch.setattr(vm_acceptance.subprocess, "Popen", Popen)
+    text, code = vm_acceptance.run_pytest(tmp_path, {}, "m13")
+    assert seen[0][-2:] == ["-k", "m13"]
+    assert "-m" in seen[0] and "vm" in seen[0]
+    assert (text, code) == (suite(), 1)
+
+
+def test_postfix_check_needs_port_25_open(monkeypatch):
+    from scripts import vm_golden
+
+    answers = {"relayhost": "", "default_transport": "error:no outbound mail"}
+
+    class Guest:
+        def __init__(self, dest):
+            pass
+
+        def out(self, *cmd, timeout=60):
+            return answers[cmd[-1]]
+
+    monkeypatch.setattr(vm_golden, "Guest", Guest)
+    monkeypatch.setattr(vm_golden, "_listeners", lambda g, port: ["127.0.0.1:25"])
+    monkeypatch.setattr(vm_golden, "_port", lambda g, port: True)
+    vm_acceptance.postfix_check("admin@vm")
+    monkeypatch.setattr(vm_golden, "_port", lambda g, port: False)
+    with pytest.raises(vm_tart.HarnessError, match="port 25 is closed"):
+        vm_acceptance.postfix_check("admin@vm")
+
+
+@pytest.mark.parametrize(("size", "ok"), [(60_000, True), (1_000, False)])
+def test_start_screen_needs_50_kb(tmp_path, monkeypatch, size, ok):
+    monkeypatch.setattr(
+        vm_tart, "screenshot", lambda name, path: path.write_bytes(b"x" * size)
+    )
+    if ok:
+        vm_acceptance.start_screen("mcp-run-x", tmp_path)
+    else:
+        with pytest.raises(vm_tart.HarnessError, match="capture is empty"):
+            vm_acceptance.start_screen("mcp-run-x", tmp_path)
+
+
+def test_golden_dr_check(monkeypatch):
+    import subprocess
+
+    dr1 = vm_acceptance.parse_dr(DR)
+    answer = {"text": DR}
+    monkeypatch.setattr(
+        vm_tart,
+        "sh",
+        lambda dest, *cmd, timeout=120: subprocess.CompletedProcess(
+            cmd, 0, "", answer["text"]
+        ),
+    )
+    vm_acceptance.golden_dr_check("admin@vm", dr1)
+    answer["text"] = DR.replace("TEAM123456", "OTHER00000")
+    with pytest.raises(vm_tart.HarnessError, match="mismatch"):
+        vm_acceptance.golden_dr_check("admin@vm", dr1)
+
+
+def test_grants_check_needs_12_of_12(monkeypatch):
+    report = {"summary": "all 12 surfaces OK"}
+    monkeypatch.setattr(vm_tart, "start_apps", lambda dest: None)
+    monkeypatch.setattr(vm_tart, "doctor", lambda dest, bound=60: report)
+    vm_acceptance.grants_check("admin@vm")
+    report["summary"] = "2 of 12 surfaces need attention: accessibility"
+    with pytest.raises(vm_tart.HarnessError, match="grants missing"):
+        vm_acceptance.grants_check("admin@vm")
+
+
+def make_app(root: Path) -> Path:
+    app = root / "macos-apps-mcp.app"
+    (app / "Contents").mkdir(parents=True)
+    (app / "Contents/Info.plist").write_text("<plist/>")
+    stamp = app / vm_acceptance.STAMP_REL
+    stamp.parent.mkdir(parents=True)
+    stamp.write_text("abc1234 2026-12-08T20:29:05Z\n")
+    return app
+
+
+def fake_host(monkeypatch, bundle="ren.lav.macos-apps-mcp", fail=()):
+    """A fake host door: codesign passes unless its argv holds a `fail` word."""
+    import shutil
+    import subprocess
+
+    def run(argv, timeout=120, env=None):
+        if argv[0] == "ditto":
+            shutil.copytree(argv[-2], argv[-1])
+        out = bundle if "PlistBuddy" in argv[0] else ""
+        rc = 1 if any(word in argv for word in fail) else 0
+        return subprocess.CompletedProcess(argv, rc, out, "")
+
+    monkeypatch.setattr(vm_tart, "_run", run)
+
+
+def test_read_build_checks_the_bundle_id(tmp_path, monkeypatch):
+    app = make_app(tmp_path)
+    fake_host(monkeypatch)
+    assert vm_acceptance.read_build(app, "build 1") == "abc1234 2026-12-08T20:29:05Z"
+    fake_host(monkeypatch, bundle="com.example.other")
+    with pytest.raises(vm_tart.HarnessError, match="another bundle id"):
+        vm_acceptance.read_build(app, "build 1")
+
+
+def test_make_build2_verifies_the_re_signed_copy(tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+
+    app = make_app(tmp_path / "b1")
+    dest = tmp_path / "b2" / "macos-apps-mcp.app"
+    now = datetime(2026, 12, 10, 9, 0, 0, tzinfo=UTC)
+    fake_host(monkeypatch)
+    assert vm_acceptance.make_build2(app, dest, "id", now).endswith("09:00:00Z")
+    dest2 = tmp_path / "b3" / "macos-apps-mcp.app"
+    fake_host(monkeypatch, fail=("--verify",))
+    with pytest.raises(vm_tart.HarnessError, match="build 2 fails codesign"):
+        vm_acceptance.make_build2(app, dest2, "id", now)
