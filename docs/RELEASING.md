@@ -133,7 +133,8 @@ uv run python scripts/vm_acceptance.py --build1 <app> [--build2 <app>] \
 The record is `vm-results.md` in the evidence folder: the 14 result lines, the build stamps, the
 times and one `harness:` line. It stays in the evidence folder and never goes into the repo. The
 exit code is 0 for `harness: ok` with no failed line, 1 for a failed line, 2 for a harness error.
-A harness error keeps the clone for inspection; delete it with `scripts/vm_tart.py down`.
+A harness error keeps the clone for inspection; delete it with
+`uv run python scripts/vm_tart.py down --name <clone>`.
 
 The gate rule. The release may go ahead only when all of these hold:
 
@@ -146,7 +147,7 @@ The gate rule. The release may go ahead only when all of these hold:
 - Any other value blocks the release: a `failed:` line, a `not run` line, and `not exercised` or
   `not available` on any other key (for example `m11: not exercised`).
 - A release that merges a private fix runs with `--build2 <the private build> --require-private`.
-  Its `m19` reads `passed`, or the run ends in a harness error.
+  Its `m19` must read `passed`: a private check that did not run ends the run in a harness error.
 
 A run with `--select` is a partial run for development: its record always ends in a harness error,
 so it never passes the gate.
