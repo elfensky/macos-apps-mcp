@@ -226,6 +226,33 @@ def test_up_removes_the_clone_when_the_start_fails(monkeypatch, tmp_path):
     assert [c[1] for c in seen if c[1] in ("stop", "delete")] == ["stop", "delete"]
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "m10: failed: http://127.0.0.1:8765/?k=deadbeef",
+        "harness: error: HarnessError: page /?k=deadbeef",
+        "key ?k=deadbeef",
+        "opened https://localhost/health?x=1",
+        "page /dashboard/audit?next=1",
+    ],
+)
+def test_public_line_withholds_a_page_key_and_a_query(line):
+    assert vm_tart.public_line(line) == vm_tart.WITHHELD
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "m13: failed: drafts() did not answer?",
+        "open-first: passed",
+        "page: /health",
+        "harness: error: 2 macOS VMs run already (D-11: at most 2)",
+    ],
+)
+def test_public_line_keeps_a_line_with_no_query(line):
+    assert vm_tart.public_line(line) == line
+
+
 def test_public_line_withholds_tilde_and_temp_paths():
     withheld = vm_tart.WITHHELD
     assert vm_tart.public_line("see ~/acceptance/x") == withheld

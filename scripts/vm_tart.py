@@ -103,10 +103,17 @@ def run_name(now: datetime) -> str:
     return "mcp-run-" + now.strftime("%Y%m%d-%H%M%S")
 
 
+# a URL or a path that carries a query: the query can hold the page key (D-54)
+_QUERY = re.compile(r"/[^\s]*\?")
+
+
 def public_line(text: str) -> str:
-    """A record line: a line with an at sign or a home path is withheld."""
-    private = ("~/", "/private/var/folders", "/var/folders")
+    """A record line: a line with an at sign, a home path, a page key or a URL or
+    path with a query is withheld."""
+    private = ("~/", "/private/var/folders", "/var/folders", "?k=")
     if "@" in text or any(m in text for m in (*_HOME_MARKS, *private)):
+        return WITHHELD
+    if _QUERY.search(text):
         return WITHHELD
     return text
 
