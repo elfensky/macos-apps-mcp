@@ -19,7 +19,7 @@ import pytest
 from scripts import vm_golden
 from scripts.vm_tart import HarnessError
 from tests.device.guard import _addresses
-from tests.device.vm.driver import Driver
+from tests.device.vm.driver import Driver, _as
 from tests.device.vm.mail_helpers import (
     DRAFTS_WAIT_S,
     MAIL,
@@ -115,9 +115,13 @@ def test_m17_reply_all_preview_then_one_send(vm, guard):
     inbox = _reply_in_inbox(vm, guard)
     if not inbox:
         problems.append("the reply is not in the test inbox in 120 s")
+    # M17's own rows in the outbox: the original's subject (the index keeps `Re:` apart)
     outbox = Driver(vm).osascript(
-        f'tell application id "{MAIL}" to count messages of outbox'
+        f'tell application id "{MAIL}" to count (messages of outbox whose subject '
+        f"contains {_as(vm_golden.ORIGINAL_SUBJECT)})"
     )
+    if outbox != "0":
+        problems.append(f"the outbox holds {outbox} rows of this reply")
     new = wait_and_read_drafts(vm, token, t_return, DRAFTS_WAIT_S)
     if new:
         problems.append(f"Drafts holds {new} new reply rows at the send + 120 s")
