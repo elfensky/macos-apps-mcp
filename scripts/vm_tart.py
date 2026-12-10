@@ -302,8 +302,16 @@ def down(name: str, keep: bool = False) -> None:
 
 
 def start_apps(dest: str) -> None:
-    """Spike 012: doctor reads Mail and Contacts as unverified when they are closed."""
-    for bundle in ("com.apple.mail", "com.apple.AddressBook"):
+    """doctor reads a closed Automation app as `not_running`, so not 12 of 12
+    (spike 012; Notes, Messages and Music too, 2026-12-10)."""
+    for bundle in (
+        "com.apple.mail",
+        "com.apple.AddressBook",
+        "com.apple.Notes",
+        "com.apple.MobileSMS",
+        "com.apple.Music",
+        "com.apple.Safari",
+    ):
         sh(dest, "open", "-g", "-b", bundle)
     time.sleep(10)
 

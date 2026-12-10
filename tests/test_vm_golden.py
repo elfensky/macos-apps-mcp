@@ -49,6 +49,7 @@ class FakeGuest:
         self.mail_after = ""
         self.mail_read = "1"
         self.mail_up = False
+        self.imap = "* OK [CAPABILITY IMAP4rev1] Dovecot ready."
 
     def has(self, path):
         return path in self.fs
@@ -62,6 +63,8 @@ class FakeGuest:
             return self.lsof[int(cmd[4].split(":")[1])]
         if cmd[0] == "sh" and "kickstart" in cmd[-1]:
             return "" if self.kick_ok else None
+        if cmd[0] == "sh" and "nc -w" in cmd[-1]:
+            return self.imap
         if cmd[:2] == ("defaults", "export"):
             return self.mail_after
         if cmd[:3] == ("defaults", "read", "com.apple.mail"):
@@ -488,6 +491,25 @@ def test_image_check_needs_a_loopback_listener_on_each_port(ctx, capsys):
     g.lsof[143] = "x TCP 127.0.0.1:143 (LISTEN)"
     g.lsof[25] = ""
     assert "no listener" in vg.check_problems(g, ctx, scripted_only=True)[0]
+
+
+def test_dovecot_with_an_open_port_and_no_greeting_is_not_in_place(ctx, capsys):
+    g = FakeGuest(ctx, bulk=ctx.bulk)
+    vg.setup(g, ctx, scripted_only=True)
+    capsys.readouterr()
+    g.imap = ""  # the port accepts, the login process is dead
+    assert "dovecot-daemon is not in place" in vg.check_problems(
+        g, ctx, scripted_only=True
+    )
+    with pytest.raises(vm_tart.HarnessError, match="no IMAP greeting"):
+        vg.dovecot_apply(g, ctx)
+
+
+def test_new_dovecot_config_unloads_the_running_daemon(ctx):
+    g = FakeGuest(ctx)
+    vg.conf_apply(g, ctx)
+    assert any("bootout system/test.vm.dovecot" in " ".join(w) for w in g.writes)
+    assert "default_vsz_limit = unlimited" in vg.fixture("dovecot.conf")
 
 
 def test_calendar_that_was_not_made_is_not_reported_done(ctx, capsys):
