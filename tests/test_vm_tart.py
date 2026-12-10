@@ -276,3 +276,19 @@ def test_identity_reads_the_daemon_build_over_its_socket(monkeypatch):
     )
     with pytest.raises(vm_tart.HarnessError):
         vm_tart.identity("admin@vm.test")
+
+
+def test_wait_ssh_retries_a_try_that_hangs(monkeypatch):
+    tries = []
+
+    def fake(argv, timeout=120, env=None):
+        tries.append(timeout)
+        if len(tries) == 1:
+            raise vm_tart.HarnessError("ssh did not finish in 15 s")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(vm_tart, "_run", fake)
+    monkeypatch.setattr(vm_tart.time, "sleep", lambda s: None)
+    vm_tart._wait_ssh("admin@vm", bound=60)
+    vm_tart._wait_daemon("admin@vm", bound=60)
+    assert len(tries) == 3

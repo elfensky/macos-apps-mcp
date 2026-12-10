@@ -193,10 +193,19 @@ def must(dest: str, *remote: str, timeout: int = 120) -> str:
     return (done.stdout or "").strip()
 
 
+def _answers(argv: list[str], timeout: int) -> bool:
+    """One try of a wait loop: a try that hangs past its timeout is a miss, not the
+    end of the wait (a booting guest can hold an ssh handshake, 2026-12-10)."""
+    try:
+        return _run(argv, timeout).returncode == 0
+    except HarnessError:
+        return False
+
+
 def _wait_ssh(dest: str, bound: int = 180) -> None:
     end = time.monotonic() + bound
     while time.monotonic() < end:
-        if _run(ssh_argv(dest, "true"), 15).returncode == 0:
+        if _answers(ssh_argv(dest, "true"), 15):
             return
         time.sleep(3)
     raise HarnessError(f"ssh did not answer within {bound} s")
@@ -210,7 +219,7 @@ def _wait_daemon(dest: str, bound: int = 180) -> None:
     )
     end = time.monotonic() + bound
     while time.monotonic() < end:
-        if _run(ssh_argv(dest, "sh", "-c", probe), 20).returncode == 0:
+        if _answers(ssh_argv(dest, "sh", "-c", probe), 20):
             return
         time.sleep(5)
     raise HarnessError(f"the daemon socket did not answer within {bound} s")
