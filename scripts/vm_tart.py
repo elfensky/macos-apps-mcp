@@ -411,7 +411,9 @@ def _windows() -> list[dict]:
         bundle_path="/System/Library/Frameworks/CoreGraphics.framework",
     )
     objc.loadBundleFunctions(cg, ns, [("CGWindowListCopyWindowInfo", b"@II")])
-    raw = ns["CGWindowListCopyWindowInfo"](1 | 16, 0) or []  # on screen, no desktop
+    # every window but the desktop: a clone window on another Space of the host is
+    # not "on screen", and screencapture -l still captures it (2026-12-10)
+    raw = ns["CGWindowListCopyWindowInfo"](16, 0) or []
     return [
         {
             "owner": str(w.get("kCGWindowOwnerName") or ""),
