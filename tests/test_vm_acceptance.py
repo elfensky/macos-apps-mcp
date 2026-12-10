@@ -1057,7 +1057,7 @@ def fake_runner(folder: Path, body: str) -> str:
 )
 def test_private_result_reads_the_word_of_a_clean_exit(tmp_path, body, word):
     assert (
-        vm_acceptance.private_result(fake_runner(tmp_path, body), "a@vm.test", 10)
+        vm_acceptance.private_result(fake_runner(tmp_path, body), "admin@vm", 10)
         == word
     )
 
@@ -1073,7 +1073,7 @@ def test_private_result_reads_the_word_of_a_clean_exit(tmp_path, body, word):
 )
 def test_private_result_refuses_any_other_end(tmp_path, body):
     with pytest.raises(vm_tart.HarnessError) as caught:
-        vm_acceptance.private_result(fake_runner(tmp_path, body), "a@vm.test", 10)
+        vm_acceptance.private_result(fake_runner(tmp_path, body), "admin@vm", 10)
     assert str(caught.value) == "the private runner gave no valid word"
 
 
@@ -1081,7 +1081,7 @@ def test_private_result_refuses_a_runner_that_does_not_start(tmp_path):
     runner = fake_runner(tmp_path, "echo passed")
     Path(runner).write_text("#!/nonexistent/sh\necho passed\n")
     with pytest.raises(vm_tart.HarnessError, match="^the private runner gave no"):
-        vm_acceptance.private_result(runner, "a@vm.test", 10)
+        vm_acceptance.private_result(runner, "admin@vm", 10)
 
 
 def test_private_result_kills_the_group_at_the_bound(tmp_path):
@@ -1092,7 +1092,7 @@ def test_private_result_kills_the_group_at_the_bound(tmp_path):
     body = f"sleep 60 & echo $! > {pid_file}; echo passed"  # the child keeps stdout
     start = time.monotonic()
     with pytest.raises(vm_tart.HarnessError, match="no valid word"):
-        vm_acceptance.private_result(fake_runner(tmp_path / "r", body), "a@vm.test", 2)
+        vm_acceptance.private_result(fake_runner(tmp_path / "r", body), "admin@vm", 2)
     assert time.monotonic() - start < 10
     grandchild = int(pid_file.read_text())
     end = time.monotonic() + 5
@@ -1118,7 +1118,7 @@ def test_private_result_leaves_no_output_in_a_pytest_traceback(tmp_path):
     test.write_text(
         "import os\n\nfrom scripts.vm_acceptance import private_result\n\n\n"
         "def test_m19_private_checks():\n"  # as test_90: no source line holds the path
-        "    private_result(os.environ['FAKE_RUNNER'], 'a@vm.test', 10)\n"
+        "    private_result(os.environ['FAKE_RUNNER'], 'admin@vm', 10)\n"
     )
     out = tmp_path / "out"
     out.mkdir()
