@@ -129,3 +129,31 @@ def test_original_owns_the_one_fixture_row():
 def test_outgoing_ids_parse():
     assert mh.parse_ids("") == set()
     assert mh.parse_ids("12, 7,3") == {12, 7, 3}
+
+
+@pytest.mark.parametrize(
+    ("read", "ok"),
+    [
+        ("127.0.0.1, 127.0.0.1, 25, 25", True),
+        ("127.0.0.1, 127.0.0.1:25, 25, 25", False),
+        ("127.0.0.1, 127.0.0.1, 0, 25", False),
+        ("", False),
+    ],
+)
+def test_repair_smtp_reads_back_host_and_port(monkeypatch, read, ok):
+    scripts = []
+
+    def osascript(self, script, timeout=60):
+        scripts.append(script)
+        return read if "get {server name, port}" in script else ""
+
+    monkeypatch.setattr(mh.Driver, "osascript", osascript)
+    vm = FakeVm()
+    vm.manifest = {"driver": "ssh"}
+    if ok:
+        mh.repair_smtp(vm)
+    else:
+        with pytest.raises(HarnessError, match="SMTP"):
+            mh.repair_smtp(vm)
+    assert 'set server name of s to "127.0.0.1"' in scripts[0]
+    assert "set port of s to 25" in scripts[0]

@@ -233,3 +233,27 @@ def note(vm, name: str, line: str) -> None:
     vm.evidence.mkdir(parents=True, exist_ok=True)
     with (vm.evidence / f"{name}.txt").open("a") as f:
         f.write(public_line(line) + "\n")
+
+
+def repair_smtp(vm) -> None:
+    """The image stores the test account's SMTP host as `127.0.0.1:25` with port 0;
+    Mail then greets postfix, quits and leaves the message in the Outbox ("Cannot
+    send message using the server"). Set every SMTP server to host `127.0.0.1`, port
+    25 in this clone only; the golden is never changed (D-13). Read back, else a
+    broken fixture."""
+    driver = Driver(vm)
+    driver.osascript(
+        f'tell application id "{MAIL}"\n'
+        "  repeat with s in smtp servers\n"
+        '    set server name of s to "127.0.0.1"\n'
+        "    set port of s to 25\n"
+        "  end repeat\nend tell"
+    )
+    got = driver.osascript(
+        f'tell application id "{MAIL}" to get {{server name, port}} of every '
+        "smtp server"
+    )
+    words = [w.strip() for w in got.split(",")]
+    half = len(words) // 2
+    if not half or set(words[:half]) != {"127.0.0.1"} or set(words[half:]) != {"25"}:
+        raise HarnessError("an SMTP server of the clone is not 127.0.0.1 port 25")
