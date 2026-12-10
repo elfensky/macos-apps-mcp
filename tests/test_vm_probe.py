@@ -65,6 +65,62 @@ def test_reply_read_prints_verdicts_and_a_count_never_the_text(vp):
     assert vp._reply_verdict("other", secret, None)["text_first"] == "no"
 
 
+def _stop_rig(vp, monkeypatch):
+    """stop-mail with fakes: one new window after the baseline; the sleeps and the
+    stop are recorded in order, never slept or sent."""
+    events: list = []
+    lists = iter([[], [{"num": 9, "pid": 42, "layer": 0}]])
+    monkeypatch.setattr(vp.P, "_mail_pid", lambda: 42)
+    monkeypatch.setattr(vp.P, "_cg_windows", lambda: next(lists, []))
+    monkeypatch.setattr(vp, "_PRINT", lambda line: events.append(("say", line)))
+    monkeypatch.setattr(
+        vp,
+        "_sleep_until",
+        lambda end: events.append(("sleep", round(end - vp.time.monotonic(), 1))),
+    )
+
+    @contextlib.contextmanager
+    def stopped(pid, arm=True):
+        events.append(("stop", pid))
+        yield
+
+    monkeypatch.setattr(vp, "mail_stopped", stopped)
+    return events
+
+
+def _stop_args(vp, *argv):
+    return vp._parser()[0].parse_args(["stop-mail", *argv])
+
+
+def test_stop_mail_waits_after_before_the_stop(vp, monkeypatch):
+    events = _stop_rig(vp, monkeypatch)
+    assert vp.cmd_stop_mail(_stop_args(vp, "6", "--after", "1.5")) == 0
+    steps = [e for e in events if e[0] != "say"]
+    assert steps == [("sleep", 1.5), ("stop", 42), ("sleep", 6.0)]
+    assert "after_ms=" in events[-1][1] and "window_seen=yes" in events[-1][1]
+
+
+def test_stop_mail_after_defaults_to_no_delay(vp, monkeypatch):
+    events = _stop_rig(vp, monkeypatch)
+    vp.cmd_stop_mail(_stop_args(vp, "6"))
+    assert [e for e in events if e[0] != "say"][0] == ("sleep", 0.0)
+
+
+@pytest.mark.parametrize(
+    ("after", "ok"), [("0", True), ("3", True), ("3.01", False), ("-0.1", False)]
+)
+def test_stop_mail_after_is_bounded_0_to_3(vp, monkeypatch, after, ok):
+    events = _stop_rig(vp, monkeypatch)
+    args = _stop_args(vp, "6", f"--after={after}")
+    if ok:
+        assert vp.cmd_stop_mail(args) == 0
+    else:
+        monkeypatch.setattr(vp.P, "_mail_pid", lambda: pytest.fail("no pid read"))
+        with pytest.raises(vp.P.Refuse, match="--after"):
+            vp.cmd_stop_mail(args)
+        assert not events
+
+
 def test_vm_probe_selftest_ok(vp):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
