@@ -2,6 +2,8 @@
 
     uv run python scripts/vm_acceptance.py --build1 <app> [--build2 <app>] \\
         --evidence <dir> [--keep]
+    uv run python scripts/vm_acceptance.py --build1 <app> --evidence <dir> --select EXPR
+    uv run python scripts/vm_acceptance.py --results-from <vm-junit.xml>
 
 One command, unattended (D-03, D-31): preflight the builds, clone `mcp-golden`, assert
 the start state (postfix, doctor() 12 of 12), run `pytest -m vm` with JUnit XML, write
@@ -13,6 +15,11 @@ Every line of the record passes `vm_tart.public_line` (D-56). The runner never r
 the dashboard key file and never prints a URL (D-54). It reads the tests' JUnit XML
 only and imports no test code. Exit code: 0 `harness: ok` with no failed line, 1
 `harness: ok` with a failed line, 2 a harness error.
+
+With no `--build2` the run makes build 2 as a re-signed copy of build 1 with a new
+build stamp. `--select EXPR` passes `-k EXPR` to pytest for the dev loop and ends the
+record `harness: error: partial run (--select)`, so a partial run never reads as a
+gate pass. `--results-from` prints the mapped lines of a JUnit file and touches no VM.
 """
 
 from __future__ import annotations
@@ -20,6 +27,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import signal
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -35,7 +43,11 @@ from scripts.vm_tart import KEYS, HarnessError, public_line  # noqa: E402
 REPO = Path(__file__).resolve().parents[1]
 APP_NAME = "macos-apps-mcp.app"
 STAMP_REL = "Contents/lib/python3.14/site-packages/macos_apps_mcp/build_stamp"
+ENTITLEMENTS = REPO / "packaging/entitlements.plist"
 NO_TEST = "no vm test ran"
+PARTIAL = "partial run (--select)"
+INTERRUPTED = "interrupted"
+MIN_SCREEN_BYTES = 50_000
 PYTEST_BOUND_S = 7200
 DOCTOR_BOUND_S = 60
 KEY_LINE = re.compile(
@@ -179,7 +191,92 @@ def now_text() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# --- the preflight (pure) ------------------------------------------------------------
+
+
+def _field(text: str, name: str) -> str:
+    """The value of the first `<name>=` line, stripped; empty when there is none."""
+    for line in text.splitlines():
+        if line.startswith(name + "="):
+            return line.split("=", 1)[1].strip()
+    return ""
+
+
+def parse_team(text: str) -> str:
+    """The TeamIdentifier of `codesign -dv --verbose=4` output (D-32)."""
+    team = _field(text, "TeamIdentifier")
+    if not team or team == "not set":
+        raise HarnessError("team unreadable")
+    return team
+
+
+def parse_identity(text: str) -> str:
+    """The signing identity: the first Authority line of `codesign -dvv` output.
+    Unreadable is an error, so no re-sign ever runs with `-s ""` (D-06)."""
+    identity = _field(text, "Authority")
+    if not identity:
+        raise HarnessError("signing identity unreadable")
+    return identity
+
+
+def parse_dr(text: str) -> str:
+    """The designated requirement of `codesign -d -r-` output, from `designated =>`.
+    Unreadable is an error, so two failed reads never compare equal (D-06)."""
+    _, mark, rest = text.partition("designated =>")
+    rest = rest.splitlines()[0].strip() if rest.strip() else ""
+    if not mark or not rest:
+        raise HarnessError("designated requirement unreadable")
+    return f"designated => {rest}"
+
+
+def dr_problem(*requirements: str) -> str | None:
+    """None when every `parse_dr` result is the same. The team is never named."""
+    return None if len(set(requirements)) == 1 else "designated requirement mismatch"
+
+
+def new_stamp(old: str, now: datetime) -> str:
+    """The stamp of build 2: the sha of build 1 and a new UTC time."""
+    words = old.split()
+    if not words:
+        raise HarnessError("build 1 has no readable build stamp")
+    stamp = f"{words[0]} {now.strftime('%Y-%m-%dT%H:%M:%SZ')}"
+    if stamp == old:
+        raise HarnessError("the new build stamp equals the one of build 1")
+    return stamp
+
+
+def evidence_problem(path: Path) -> str | None:
+    """D-14: the evidence folder is new or empty, and outside every git work tree."""
+    if path.exists() and (not path.is_dir() or any(path.iterdir())):
+        return "the evidence folder exists and is not empty"
+    near = path
+    while not near.exists():
+        near = near.parent
+    done = subprocess.run(
+        ["git", "-C", str(near), "rev-parse", "--is-inside-work-tree"],
+        capture_output=True,
+        text=True,
+    )
+    if done.returncode == 0 and done.stdout.strip() == "true":
+        return "the evidence folder is inside a git work tree"
+    return None
+
+
 # --- the run -------------------------------------------------------------------------
+
+_STATE: dict = {"reason": None, "child": None}
+
+
+def on_signal(signum, frame) -> None:
+    """SIGINT or SIGTERM: end the pytest child; the run writes `interrupted` and keeps
+    the clone. Only the first signal raises, so the clean-up is not cut short."""
+    first = _STATE["reason"] is None
+    _STATE["reason"] = INTERRUPTED
+    child = _STATE["child"]
+    if child is not None and child.poll() is None:
+        child.terminate()
+    if first:
+        raise HarnessError(INTERRUPTED)
 
 
 def _out(argv: list[str], what: str, timeout: int = 300) -> str:
@@ -216,6 +313,34 @@ def stage(app: Path, dest: Path) -> None:
     _out(["ditto", "--noqtn", str(app), str(dest)], "a build could not be staged")
 
 
+def sign_facts(app: Path, label: str) -> tuple[str, str, str]:
+    """(team, designated requirement, signing identity) of a build, read on the host."""
+    dv = _out(["codesign", "-dv", "--verbose=4", str(app)], f"{label}: codesign -dv")
+    dr = _out(["codesign", "-d", "-r-", str(app)], f"{label}: codesign -d -r-")
+    return parse_team(dv), parse_dr(dr), parse_identity(dv)
+
+
+def make_build2(build1: Path, dest: Path, identity: str, now: datetime) -> str:
+    """Build 2 as a copy of build 1 with a new stamp, re-signed by the identity of
+    build 1 (A13). The stamp is sealed by the bundle signature, so it is re-signed
+    and verified. Returns the new stamp."""
+    stage(build1, dest)
+    stamp_file = dest / STAMP_REL
+    stamp = new_stamp(stamp_file.read_text().strip(), now)
+    stamp_file.write_text(stamp + "\n")
+    sign = ["codesign", "--force", "--timestamp=none", "--options", "runtime"]
+    sign += ["--entitlements", str(ENTITLEMENTS), "-s", identity, str(dest)]
+    _out(sign, "build 2 could not be re-signed")
+    verify = ["codesign", "--verify", "--deep", "--strict", str(dest)]
+    _out(verify, "build 2 fails codesign --verify --deep --strict")
+    return stamp
+
+
+def keep_awake() -> None:
+    """The host display stays on while the runner lives (A11): the window capture."""
+    subprocess.Popen(["caffeinate", "-d", "-w", str(os.getpid())])
+
+
 def free_name(now: datetime) -> str:
     """A run name that no VM holds yet: two runs in one second get the same name."""
     name = vm_tart.run_name(now)
@@ -239,6 +364,27 @@ def postfix_check(dest: str) -> None:
         raise HarnessError(problem)
 
 
+def start_screen(name: str, evidence: Path) -> None:
+    """The start screenshot of the clone window, taken on the host (D-05)."""
+    shot = evidence / "screens" / "00-start.png"
+    shot.parent.mkdir(parents=True, exist_ok=True)
+    vm_tart.screenshot(name, shot)
+    if not shot.is_file() or shot.stat().st_size < MIN_SCREEN_BYTES:
+        raise HarnessError(
+            "the VM window capture is empty (Screen Recording on the host?)"
+        )
+
+
+def golden_dr_check(dest: str, dr1: str) -> None:
+    """The app in the golden has the designated requirement of build 1 (D-32)."""
+    done = vm_tart.sh(dest, "codesign", "-d", "-r-", vm_tart.APP)
+    golden = parse_dr((done.stdout or "") + (done.stderr or ""))
+    if dr_problem(dr1, golden):
+        raise HarnessError(
+            "designated requirement mismatch: build 1 and the app in the golden"
+        )
+
+
 def grants_check(dest: str) -> None:
     """D-34, D-53: doctor() reads 12 of 12 within the bound."""
     vm_tart.start_apps(dest)
@@ -248,20 +394,28 @@ def grants_check(dest: str) -> None:
         raise HarnessError(f"grants missing or a prompt is pending: {summary}")
 
 
-def run_pytest(evidence: Path, env: dict[str, str]) -> str:
+def run_pytest(evidence: Path, env: dict[str, str], select: str | None = None) -> str:
     """`pytest -m vm` in a child with the environment contract. Returns the JUnit."""
     junit = evidence / "vm-junit.xml"
     argv = ["uv", "run", "pytest", "-m", "vm", "-q", f"--junitxml={junit}"]
+    if select:
+        argv += ["-k", select]
     with (evidence / "pytest.log").open("wb") as log:
         child = subprocess.Popen(
             argv, cwd=REPO, env=env, stdout=log, stderr=subprocess.STDOUT
         )
+        _STATE["child"] = child
         try:
             child.wait(timeout=PYTEST_BOUND_S)
         except subprocess.TimeoutExpired:
             child.terminate()
             child.wait()
             raise HarnessError(f"pytest did not finish in {PYTEST_BOUND_S} s") from None
+        except BaseException:
+            child.wait()  # on_signal ended it
+            raise
+        finally:
+            _STATE["child"] = None
     return junit.read_text() if junit.is_file() else ""
 
 
@@ -280,6 +434,7 @@ def child_env(dest: str, name: str, evidence: Path) -> dict[str, str]:
 
 
 def run(args: argparse.Namespace) -> int:
+    _STATE.update(reason=None, child=None)
     started = now_text()
     evidence = Path(args.evidence).expanduser().absolute()
     lines: dict[str, str] = {}
@@ -288,9 +443,12 @@ def run(args: argparse.Namespace) -> int:
     name: str | None = None
     record: Path | None = None
     try:
+        problem = evidence_problem(evidence)  # before anything is written
+        if problem:
+            raise HarnessError(problem)
         b1 = read_build(Path(args.build1), "build 1")
-        b2 = read_build(Path(args.build2), "build 2")
-        builds = (b1, b2)
+        if args.build2:
+            builds = (b1, read_build(Path(args.build2), "build 2"))
         problem = vm_tart.golden_problem(
             vm_tart.parse_list(vm_tart.tart("list", "--format", "json").stdout)
         )
@@ -298,16 +456,34 @@ def run(args: argparse.Namespace) -> int:
             raise HarnessError(problem)
         evidence.mkdir(mode=0o700, parents=True, exist_ok=True)
         record = evidence / "vm-results.md"
+        keep_awake()
         staging = evidence / "staging"
-        stage(Path(args.build1), staging / "build1" / APP_NAME)
-        stage(Path(args.build2), staging / "build2" / APP_NAME)
+        app1 = staging / "build1" / APP_NAME
+        app2 = staging / "build2" / APP_NAME
+        stage(Path(args.build1), app1)
+        team1, dr1, identity = sign_facts(app1, "build 1")
+        if args.build2:
+            stage(Path(args.build2), app2)
+        else:
+            builds = (b1, make_build2(app1, app2, identity, datetime.now(UTC)))
+        team2, dr2, _ = sign_facts(app2, "build 2")
+        if team1 != team2:
+            raise HarnessError("build 2 has another team")
+        problem = dr_problem(dr1, dr2)
+        if problem:
+            raise HarnessError(f"{problem}: build 1 and build 2")
         name = free_name(datetime.now(UTC))
         dest = vm_tart.up(name, staging)
         postfix_check(dest)
+        start_screen(name, evidence)
+        golden_dr_check(dest, dr1)
         grants_check(dest)
-        lines, harness = results(run_pytest(evidence, child_env(dest, name, evidence)))
+        env = child_env(dest, name, evidence)
+        lines, harness = results(run_pytest(evidence, env, args.select))
+        if args.select and harness is None:
+            harness = PARTIAL
     except HarnessError as exc:
-        harness = str(exc) or "a harness error"
+        harness = _STATE["reason"] or str(exc) or "a harness error"
     finally:
         if record is not None:
             write_record(record, lines, builds, started, now_text(), harness)
@@ -322,13 +498,31 @@ def run(args: argparse.Namespace) -> int:
     return exit_code(settle(lines, harness), harness)
 
 
+def results_from(path: Path) -> int:
+    """Print the mapped lines of a JUnit file; no VM is touched."""
+    lines, harness = results(path.read_text() if path.is_file() else "")
+    for key in KEYS:
+        print(f"{key}: {lines[key]}")
+    print(harness_line(harness))
+    return exit_code(lines, harness)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--build1", required=True, type=Path)
-    ap.add_argument("--build2", required=True, type=Path)
-    ap.add_argument("--evidence", required=True, type=Path)
+    ap.add_argument("--build1", type=Path)
+    ap.add_argument("--build2", type=Path, help="default: a re-signed copy of build 1")
+    ap.add_argument("--evidence", type=Path)
     ap.add_argument("--keep", action="store_true", help="keep the clone at the end")
-    return run(ap.parse_args(argv))
+    ap.add_argument("--select", help="pass -k EXPR to pytest (a partial run)")
+    ap.add_argument("--results-from", type=Path, help="map a JUnit file, no VM")
+    args = ap.parse_args(argv)
+    if args.results_from:
+        return results_from(args.results_from)
+    if not args.build1 or not args.evidence:
+        ap.error("--build1 and --evidence are required")
+    signal.signal(signal.SIGINT, on_signal)
+    signal.signal(signal.SIGTERM, on_signal)
+    return run(args)
 
 
 if __name__ == "__main__":
