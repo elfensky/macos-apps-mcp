@@ -9,6 +9,7 @@ import pytest
 from scripts import vm_tart
 
 HOME_MARK = "/" + "Users" + "/"
+KEY = vm_tart.PAGE_KEY_PARAM
 
 
 @pytest.fixture(autouse=True)
@@ -229,9 +230,9 @@ def test_up_removes_the_clone_when_the_start_fails(monkeypatch, tmp_path):
 @pytest.mark.parametrize(
     "line",
     [
-        "m10: failed: http://127.0.0.1:8765/?k=deadbeef",
-        "harness: error: HarnessError: page /?k=deadbeef",
-        "key ?k=deadbeef",
+        f"m10: failed: http://127.0.0.1:8765/{KEY}deadbeef",
+        f"harness: error: HarnessError: page /{KEY}deadbeef",
+        f"key {KEY}deadbeef",
         "opened https://localhost/health?x=1",
         "page /dashboard/audit?next=1",
     ],

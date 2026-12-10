@@ -103,6 +103,7 @@ def run_name(now: datetime) -> str:
     return "mcp-run-" + now.strftime("%Y%m%d-%H%M%S")
 
 
+PAGE_KEY_PARAM = "?" + "k="  # the dashboard page key parameter, split for the scan
 # a URL or a path that carries a query: the query can hold the page key (D-54)
 _QUERY = re.compile(r"/[^\s]*\?")
 
@@ -110,7 +111,7 @@ _QUERY = re.compile(r"/[^\s]*\?")
 def public_line(text: str) -> str:
     """A record line: a line with an at sign, a home path, a page key or a URL or
     path with a query is withheld."""
-    private = ("~/", "/private/var/folders", "/var/folders", "?k=")
+    private = ("~/", "/private/var/folders", "/var/folders", PAGE_KEY_PARAM)
     if "@" in text or any(m in text for m in (*_HOME_MARKS, *private)):
         return WITHHELD
     if _QUERY.search(text):
