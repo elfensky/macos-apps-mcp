@@ -201,3 +201,258 @@ def test_harness_line():
     assert vm_acceptance.harness_line(None) == "harness: ok"
     assert vm_acceptance.harness_line("x") == "harness: error: x"
     assert vm_acceptance.harness_line("a@b") == "harness: error: " + vm_tart.WITHHELD
+
+
+# --- the preflight parsers ---------------------------------------------------------
+
+DV = (
+    "Executable=/x/macos-apps-mcp.app/Contents/MacOS/macos-apps-mcp\n"
+    "Identifier=ren.lav.macos-apps-mcp\n"
+    "Authority=Developer ID Application: Some One (TEAM123456)\n"
+    "Authority=Developer ID Certification Authority\n"
+    "Authority=Apple Root CA\n"
+    "TeamIdentifier=TEAM123456\n"
+)
+DR = (
+    "Executable=/x/macos-apps-mcp.app/Contents/MacOS/macos-apps-mcp\n"
+    'designated => identifier "ren.lav.macos-apps-mcp" and anchor apple generic '
+    "and certificate leaf[subject.OU] = TEAM123456\n"
+)
+
+
+def test_parse_team():
+    assert vm_acceptance.parse_team(DV) == "TEAM123456"
+
+
+@pytest.mark.parametrize(
+    "text", ["", "Identifier=x\n", "TeamIdentifier=\n", "TeamIdentifier=not set\n"]
+)
+def test_parse_team_unreadable(text):
+    with pytest.raises(vm_tart.HarnessError, match="team unreadable"):
+        vm_acceptance.parse_team(text)
+
+
+def test_parse_identity():
+    assert (
+        vm_acceptance.parse_identity(DV)
+        == "Developer ID Application: Some One (TEAM123456)"
+    )
+
+
+@pytest.mark.parametrize("text", ["", "Identifier=x\n", "Authority=\n"])
+def test_parse_identity_unreadable(text):
+    with pytest.raises(vm_tart.HarnessError, match="signing identity unreadable"):
+        vm_acceptance.parse_identity(text)
+
+
+def test_parse_dr_drops_the_executable_path():
+    got = vm_acceptance.parse_dr(DR)
+    assert got.startswith('designated => identifier "ren.lav.macos-apps-mcp"')
+    other = DR.replace("/x/", "/y/staging/build2/")
+    assert vm_acceptance.parse_dr(other) == got
+
+
+@pytest.mark.parametrize("text", ["", "Executable=/x\n", "designated =>   \n"])
+def test_parse_dr_unreadable(text):
+    with pytest.raises(vm_tart.HarnessError, match="designated requirement unreadable"):
+        vm_acceptance.parse_dr(text)
+
+
+def test_dr_problem():
+    dr = vm_acceptance.parse_dr(DR)
+    assert vm_acceptance.dr_problem(dr, dr) is None
+    assert vm_acceptance.dr_problem(dr, dr, dr) is None
+    other = vm_acceptance.parse_dr(DR.replace("TEAM123456", "OTHER00000"))
+    problem = vm_acceptance.dr_problem(dr, other)
+    assert problem == "designated requirement mismatch"
+    assert "TEAM" not in problem
+
+
+def test_new_stamp():
+    from datetime import UTC, datetime
+
+    now = datetime(2026, 12, 10, 9, 8, 7, tzinfo=UTC)
+    old = "abc1234 2026-12-08T20:29:05Z"
+    got = vm_acceptance.new_stamp(old, now)
+    assert got == "abc1234 2026-12-10T09:08:07Z"
+    assert got != old
+    with pytest.raises(vm_tart.HarnessError):
+        vm_acceptance.new_stamp("", now)
+
+
+def test_evidence_problem(tmp_path):
+    assert vm_acceptance.evidence_problem(tmp_path / "new" / "run") is None
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert vm_acceptance.evidence_problem(empty) is None
+    (empty / "x").write_text("x")
+    assert "not empty" in vm_acceptance.evidence_problem(empty)
+    inside = vm_acceptance.REPO / "evidence-that-does-not-exist"
+    assert "git work tree" in vm_acceptance.evidence_problem(inside)
+
+
+def test_has_query_fails_closed_on_an_empty_url():
+    assert vm_tart.has_query("") is True
+
+
+# --- the run, with every step faked ------------------------------------------------
+
+
+@pytest.fixture
+def fake_run(monkeypatch, tmp_path):
+    """Every step of the run passes; a test makes one step do something else."""
+    seen: dict[str, list] = {"up": [], "down": [], "pytest": [], "build2": []}
+    vms = [{"Name": "mcp-golden", "State": "stopped", "Running": False}]
+
+    def tart(*args, timeout=120):
+        import json
+        import subprocess
+
+        return subprocess.CompletedProcess(args, 0, json.dumps(vms), "")
+
+    def up(name, share, need_manifest=True):
+        seen["up"].append(name)
+        return "admin@vm"
+
+    def run_pytest(evidence, env, select=None):
+        seen["pytest"].append((env, select))
+        return suite(*(case(f"test_{k.replace('-', '_')}") for k in vm_tart.KEYS))
+
+    def ok(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(vm_tart, "tart", tart)
+    monkeypatch.setattr(vm_tart, "up", up)
+    monkeypatch.setattr(
+        vm_tart, "down", lambda name, keep=False: seen["down"].append(keep)
+    )
+    monkeypatch.setattr(vm_acceptance, "read_build", lambda app, label: "abc1234 t")
+    monkeypatch.setattr(
+        vm_acceptance, "sign_facts", lambda app, label: ("TEAM", "designated => x", "i")
+    )
+    monkeypatch.setattr(vm_acceptance, "stage", ok)
+    monkeypatch.setattr(
+        vm_acceptance,
+        "make_build2",
+        lambda build1, dest, identity, now: (
+            seen["build2"].append(identity) or "abc1234 u"
+        ),
+    )
+    for step in ("keep_awake", "postfix_check", "start_screen", "golden_dr_check"):
+        monkeypatch.setattr(vm_acceptance, step, ok)
+    monkeypatch.setattr(vm_acceptance, "grants_check", ok)
+    monkeypatch.setattr(vm_acceptance, "run_pytest", run_pytest)
+    seen["vms"] = vms
+    seen["evidence"] = tmp_path / "ev"
+    return seen
+
+
+def argv(seen, *extra):
+    return ["--build1", "/b1.app", "--evidence", str(seen["evidence"]), *extra]
+
+
+def test_main_passes_and_deletes_the_clone(fake_run, capsys):
+    assert vm_acceptance.main(argv(fake_run)) == 0
+    out = (fake_run["evidence"] / "vm-results.md").read_text()
+    assert vm_acceptance.record_problem(out) is None
+    assert out.endswith("harness: ok\n")
+    assert "build2: abc1234 u" in out
+    assert fake_run["build2"] == ["i"]  # no --build2: a re-signed copy of build 1
+    assert fake_run["down"] == [False]
+    env, select = fake_run["pytest"][0]
+    assert env["MACOS_APPS_VM"] == "1"
+    assert env["MACOS_APPS_DEVICE_SSH"] == "admin@vm"
+    assert env["MACOS_APPS_VM_EVIDENCE"] == str(fake_run["evidence"])
+    assert env["MACOS_APPS_VM_BUILD2"].endswith("/build2/macos-apps-mcp.app")
+    assert select is None
+    assert capsys.readouterr().out.splitlines()[-1] == "harness: ok"
+
+
+def test_main_refuses_when_two_vms_run(fake_run, capsys):
+    fake_run["vms"] += [
+        {"Name": "a", "State": "running", "Running": True},
+        {"Name": "b", "State": "running", "Running": True},
+    ]
+    assert vm_acceptance.main(argv(fake_run)) == 2
+    assert "2 macOS VMs run already" in capsys.readouterr().out
+    assert fake_run["up"] == []
+    assert not fake_run["evidence"].exists()
+
+
+def test_main_refuses_a_used_evidence_folder(fake_run, capsys):
+    fake_run["evidence"].mkdir()
+    (fake_run["evidence"] / "vm-results.md").write_text("old")
+    assert vm_acceptance.main(argv(fake_run)) == 2
+    assert "not empty" in capsys.readouterr().out
+    assert (fake_run["evidence"] / "vm-results.md").read_text() == "old"
+    assert fake_run["up"] == []
+
+
+def test_main_refuses_a_dr_mismatch_before_any_clone(fake_run, monkeypatch, capsys):
+    facts = iter([("T", "designated => a", "i"), ("T", "designated => b", "i")])
+    monkeypatch.setattr(vm_acceptance, "sign_facts", lambda app, label: next(facts))
+    assert vm_acceptance.main(argv(fake_run)) == 2
+    assert "designated requirement mismatch" in capsys.readouterr().out
+    assert fake_run["up"] == []
+
+
+def test_main_with_build2_stages_it(fake_run):
+    assert vm_acceptance.main(argv(fake_run, "--build2", "/b2.app")) == 0
+    assert fake_run["build2"] == []
+
+
+def test_main_harness_error_keeps_the_clone(fake_run, monkeypatch):
+    def broken(dest):
+        raise vm_tart.HarnessError("grants missing or a prompt is pending: x")
+
+    monkeypatch.setattr(vm_acceptance, "grants_check", broken)
+    assert vm_acceptance.main(argv(fake_run)) == 2
+    out = (fake_run["evidence"] / "vm-results.md").read_text()
+    assert out.endswith("harness: error: grants missing or a prompt is pending: x\n")
+    assert fake_run["down"] == [True]
+    assert fake_run["pytest"] == []
+
+
+def test_main_select_is_a_partial_run(fake_run):
+    assert vm_acceptance.main(argv(fake_run, "--select", "m13")) == 2
+    out = (fake_run["evidence"] / "vm-results.md").read_text()
+    assert out.endswith("harness: error: partial run (--select)\n")
+    assert ": passed" not in out
+    assert fake_run["pytest"][0][1] == "m13"
+
+
+def test_main_interrupted(fake_run, monkeypatch):
+    import signal
+
+    def interrupted(evidence, env, select=None):
+        vm_acceptance.on_signal(signal.SIGTERM, None)
+        return ""
+
+    monkeypatch.setattr(vm_acceptance, "run_pytest", interrupted)
+    assert vm_acceptance.main(argv(fake_run)) == 2
+    out = (fake_run["evidence"] / "vm-results.md").read_text()
+    assert out.endswith("harness: error: interrupted\n")
+    assert fake_run["down"] == [True]
+
+
+def test_on_signal_sets_the_reason():
+    import signal
+
+    vm_acceptance._STATE.update(reason=None, child=None)
+    with pytest.raises(vm_tart.HarnessError):
+        vm_acceptance.on_signal(signal.SIGINT, None)
+    assert vm_acceptance._STATE["reason"] == "interrupted"
+    vm_acceptance.on_signal(signal.SIGINT, None)  # a second signal does not raise
+    vm_acceptance._STATE.update(reason=None, child=None)
+
+
+def test_results_from(tmp_path, capsys):
+    junit = tmp_path / "j.xml"
+    junit.write_text(suite(case("test_m10_x")))
+    assert vm_acceptance.main(["--results-from", str(junit)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "m10: passed"
+    assert len(out) == 15
+    assert out[-1] == "harness: ok"
+    assert vm_acceptance.main(["--results-from", str(tmp_path / "none.xml")]) == 2
+    assert capsys.readouterr().out.splitlines()[-1] == "harness: error: no vm test ran"

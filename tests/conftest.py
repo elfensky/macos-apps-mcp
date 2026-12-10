@@ -50,6 +50,7 @@ from macos_apps_mcp.adapters import (
     reminders_store,
 )
 from macos_apps_mcp.errors import NativeError
+from scripts import vm_tart
 from tests.envelope import SCHEMA, Envelope, seed_base
 
 # The home-anchored store paths (#581): module, name, and the absent path under the
@@ -216,6 +217,7 @@ def _isolated_state(tmp_path_factory):
     mp.setattr(deploy, "_CLI_LINK", state_home / "bin" / "macos-apps-mcp")
     mp.setattr(deploy, "_SETUP_PENDING_FILE", state_home / "setup_pending")
     mp.setattr(deploy, "_OPEN_LOG", state_home / "open.log")
+    mp.setattr(vm_tart, "ACCEPTANCE_ROOT", state_home / "acceptance")
     # socket_path() creates this folder when the override above is removed
     mp.setattr(daemon, "_DEFAULT_SOCKET_DIR", state_home / "default-daemon")
     tcc_user = state_home / "absent-tcc-user" / "TCC.db"
