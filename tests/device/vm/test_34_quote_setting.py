@@ -23,6 +23,7 @@ from tests.device.vm.mail_helpers import (
     baseline,
     call,
     discard_reply,
+    drafts_rows,
     must_call,
     original,
     outgoing_ids,
@@ -49,7 +50,7 @@ def _keys(driver: Driver, key: str) -> None:
 
 
 def _drafts(guard) -> list[dict]:
-    return must_call(guard, "drafts", 120).get("results") or []
+    return drafts_rows(guard)
 
 
 def test_m15_quote_setting_off_refuses_on_succeeds(vm, guard):
@@ -66,20 +67,26 @@ def test_m15_quote_setting_off_refuses_on_succeeds(vm, guard):
         def control():
             driver.focus(MAIL)
             before = outgoing_ids(vm)
-            is_error, _d, text, _s = call(
-                guard, "mail_reply", reply_body="VMTEST-E-2", **args
-            )
-            wrote(vm)
-            assert not is_error, f"mail_reply refused: {text[:120]}"
-            read = probe(vm, "reply-read", "VMTEST-E-2", "--tail", tail)
-            assert read.get("quote_follows") == "yes", "quote_follows"
-            # save it (Cmd-S) and close it (Cmd-W); a save sheet would keep it open
-            driver.focus(MAIL)
-            _keys(driver, "s")
-            wrote(vm)
-            _keys(driver, "w")
-            wrote(vm)
-            if outgoing_ids(vm) - before:
+            closed = False
+            try:
+                is_error, _d, text, _s = call(
+                    guard, "mail_reply", reply_body="VMTEST-E-2", **args
+                )
+                wrote(vm)
+                assert not is_error, f"mail_reply refused: {text[:120]}"
+                read = probe(vm, "reply-read", "VMTEST-E-2", "--tail", tail)
+                assert read.get("quote_follows") == "yes", "quote_follows"
+                # save it (Cmd-S), close it (Cmd-W); a save sheet would keep it open
+                driver.focus(MAIL)
+                _keys(driver, "s")
+                wrote(vm)
+                _keys(driver, "w")
+                wrote(vm)
+                closed = not (outgoing_ids(vm) - before)
+            finally:
+                if not closed:  # a failed control leaves no reply window open
+                    discard_reply(vm, orig, before)
+            if not closed:
                 raise HarnessError("the saved reply window did not close")
 
         positive_control("setting on: Mail's quote follows the text", control)
@@ -110,12 +117,13 @@ def test_m15_quote_setting_off_refuses_on_succeeds(vm, guard):
 
         quote_setting(vm, False)
         before = outgoing_ids(vm)
-        is_error, _d, text, _s = call(
-            guard, "mail_reply", reply_body="VMTEST-E-1", **args
-        )
-        wrote(vm)
-        if not is_error:
-            discard_reply(vm, orig, before)
+        try:
+            is_error, _d, text, _s = call(
+                guard, "mail_reply", reply_body="VMTEST-E-1", **args
+            )
+            wrote(vm)
+        finally:
+            discard_reply(vm, orig, before)  # no-op when no window opened
         assert is_error, "mail_reply succeeded with the quote setting off"
         assert "quote of the original" in text, (
             "mail_reply refused with the setting off, but not with the quote text"
