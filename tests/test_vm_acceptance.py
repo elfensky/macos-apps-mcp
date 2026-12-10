@@ -75,7 +75,7 @@ def test_results_harness_error_inside_a_test_body():
 
 
 def test_results_harness_reason_passes_public_line():
-    text = suite(case("test_m14_x", error("HarnessError: a@b.test")))
+    text = suite(case("test_m14_x", error("HarnessError: a@vm.test")))
     _, harness = vm_acceptance.results(text)
     assert harness == vm_tart.WITHHELD
 
@@ -134,7 +134,7 @@ def test_results_empty_or_unreadable(text):
 
 
 def test_failed_message_with_an_at_sign_is_withheld():
-    text = suite(case("test_m13_x", failure("AssertionError: sent to x@y.test")))
+    text = suite(case("test_m13_x", failure("AssertionError: sent to x@vm.test")))
     lines, _ = vm_acceptance.results(text)
     assert lines["m13"] == "failed: " + vm_tart.WITHHELD
 
@@ -186,7 +186,7 @@ def test_record_problem_names_the_first_bad_line(tmp_path):
     swapped = [out[1], out[0], *out[2:]]
     assert "line 1" in vm_acceptance.record_problem("\n".join(swapped))
     assert vm_acceptance.record_problem("\n".join(out[:-1])) is not None
-    private = [*out[:15], "build2: x@y.test", *out[16:]]
+    private = [*out[:15], "build2: x@vm.test", *out[16:]]
     assert "line 16" in vm_acceptance.record_problem("\n".join(private))
 
 
