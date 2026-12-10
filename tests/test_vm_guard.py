@@ -1,0 +1,136 @@
+"""The Guard's vm profile, the bound on every guest command, and the sheet order of the
+vm test files (Phase 05.13, plan 04). Hermetic: no VM, no daemon."""
+
+from __future__ import annotations
+
+import ast
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from scripts import vm_tart
+from scripts.vm_tart import HarnessError
+from tests.device.guard import Guard, Owned, refusal
+from tests.device.vm.session import SHEET_ORDER
+
+ROOT = Path(__file__).resolve().parents[1]
+ME = "test" + "@vm.test"
+OTHER = "other" + "@vm.test"
+MID = "<orig-1@vm.test>"
+
+
+def vm_owned(**kw) -> Owned:
+    owned = Owned(marker="M", address=ME, vm=True, **kw)
+    owned.mail.add(MID)
+    return owned
+
+
+def test_index_builders_are_allowed_only_in_the_vm_profile():
+    args = {"rebuild": True}
+    assert (
+        refusal("mail_index_bodies", args, "read", Owned(marker="M", vm=True)) is None
+    )
+    assert refusal("mail_index_ids", {}, "read", vm_owned()) is None
+    assert refusal("mail_index_bodies", args, "read", Owned(marker="M")) == (
+        "an index builder writes a sidecar file"
+    )
+
+
+def test_doctor_request_is_refused_in_the_vm_profile_too():
+    assert refusal("doctor", {"request": True}, "read", vm_owned())
+
+
+def test_create_draft_only_to_the_own_address_with_the_marker():
+    ok = {"to": ME, "subject": "M draft"}
+    assert refusal("create_draft", ok, "additive", vm_owned()) is None
+    assert refusal("create_draft", {**ok, "to": OTHER}, "additive", vm_owned())
+    assert refusal("create_draft", {**ok, "subject": "x"}, "additive", vm_owned())
+    assert refusal("create_draft", ok, "additive", Owned(marker="M", address=ME))
+
+
+def test_delete_draft_only_of_an_own_draft():
+    owned = vm_owned()
+    owned.drafts.add("<d1@vm.test>")
+    assert refusal("delete_draft", {"id": "<d1@vm.test>"}, "write", owned) is None
+    assert refusal("delete_draft", {"id": "<d2@vm.test>"}, "write", owned)
+
+
+def test_mail_reply_and_a_reply_all_dry_run_only_on_an_owned_original():
+    owned = vm_owned()
+    reply = {"message_id": MID, "mailbox": "INBOX", "reply_body": "M"}
+    assert refusal("mail_reply", reply, "additive", owned) is None
+    assert refusal("mail_reply", {**reply, "message_id": "<x>"}, "additive", owned)
+    dry = {"message_id": MID, "mailbox": "INBOX", "body": "M"}
+    assert refusal("reply_all", dry, "send", owned) is None
+    assert refusal("reply_all", {**dry, "dry_run": True}, "send", owned) is None
+    assert refusal("reply_all", {**dry, "message_id": "<x>"}, "send", owned)
+    assert refusal("mail_reply", reply, "additive", Owned(marker="M", address=ME))
+
+
+def test_a_real_reply_all_needs_a_preview_of_only_the_own_address():
+    real = {"message_id": MID, "mailbox": "INBOX", "body": "M", "dry_run": False}
+    owned = vm_owned()
+    assert refusal("reply_all", real, "send", owned)  # no recorded preview
+    owned.previews[MID] = (ME, OTHER)
+    assert refusal("reply_all", real, "send", owned)  # another address too
+    owned.previews[MID] = (ME,)
+    assert refusal("reply_all", real, "send", owned) is None
+
+
+def test_the_guard_records_a_reply_all_preview():
+    g = Guard(Path("/nonexistent.sock"), "M", ME)
+    preview = {
+        "dry_run": True,
+        "would_send": {"to": [f"Test <{ME.upper()}>"], "cc": [], "bcc": []},
+    }
+    g._record("reply_all", preview, {"message_id": MID, "dry_run": True})
+    assert g.owned.previews[MID] == (ME,)
+    g._record("reply_all", {"sent": True, "to": [OTHER]}, {"message_id": "<y>"})
+    assert "<y>" not in g.owned.previews
+
+
+def test_on_device_is_bound(monkeypatch):
+    seen: list = []
+
+    def run(argv, **kw):
+        seen.append(kw.get("timeout"))
+        raise subprocess.TimeoutExpired(argv, kw.get("timeout"))
+
+    monkeypatch.setattr("tests.device.guard.subprocess.run", run)
+    with pytest.raises(HarnessError, match="timed out after 120 s"):
+        Guard(Path("/nonexistent.sock"), "M", ME).on_device("true")
+    assert seen == [120]
+
+
+def _pytestmark(tree: ast.Module) -> str:
+    return " ".join(
+        ast.unparse(n.value)
+        for n in tree.body
+        if isinstance(n, ast.Assign)
+        and any(getattr(t, "id", None) == "pytestmark" for t in n.targets)
+    )
+
+
+def test_vm_sheet_order():
+    files = sorted((ROOT / "tests/device/vm").glob("test_*.py"))
+    assert files
+    for f in files:
+        prefix = f.name[len("test_") :][:2]
+        assert prefix in SHEET_ORDER, f.name
+        tree = ast.parse(f.read_text("utf-8"))
+        keys: list[str] = []
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
+                key = vm_tart.key_of(node.name)
+                if key and key not in keys:
+                    keys.append(key)
+        assert keys == SHEET_ORDER[prefix], f.name
+        marks = _pytestmark(tree)
+        assert "pytest.mark.device" in marks and "pytest.mark.vm" in marks, f.name
+    assert vm_tart.key_of("test_harness_smoke") is None  # ACC-04: no key
+
+
+def test_sheet_order_covers_every_key():
+    keys = {k for ks in SHEET_ORDER.values() for k in ks}
+    assert keys == set(vm_tart.KEYS)

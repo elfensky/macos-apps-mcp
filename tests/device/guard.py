@@ -9,6 +9,7 @@ a tool. A refusal is an ``AssertionError`` raised BEFORE the call.
 from __future__ import annotations
 
 import asyncio
+import re
 import subprocess
 import time
 from contextlib import asynccontextmanager
@@ -19,6 +20,7 @@ from fastmcp import Client
 
 import macos_apps_mcp.server  # noqa: F401 — its decorators fill registry.TOOLS
 from macos_apps_mcp import daemon, registry
+from scripts.vm_tart import HarnessError
 
 TEST_CONTAINER = "macos-apps-mcp-test"  # the test calendar and the test reminder list
 _EVENTKIT_ITEM = {"update_event", "delete_event", "update_reminder", "delete_reminder"}
@@ -42,6 +44,10 @@ class Owned:
     mail: set[str] = field(default_factory=set)
     receipts: set[str] = field(default_factory=set)
     drafts: set[str] = field(default_factory=set)
+    # The vm profile (Phase 05.13): only the vm guard override sets it.
+    vm: bool = False
+    # reply_all dry runs: message id -> the preview's recipients (lower case, sorted)
+    previews: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 def _titled(args: dict, owned: Owned) -> bool:
@@ -57,8 +63,48 @@ def _own_recipient(args: dict, owned: Owned) -> bool:
     )
 
 
+def _vm_refusal(tool: str, args: dict, tier: str | None, owned: Owned):
+    """The vm profile: the writes the VM checks need, in a clone with no route out.
+    ``False`` means "no vm rule": the call falls through to the common rules."""
+    if tier == "read":
+        if tool == "doctor" and args.get("request"):
+            return "doctor(request=True) opens permission prompts"
+        return None  # the index builders too: the clone is thrown away
+    if tool == "create_draft":
+        if _own_recipient(args, owned) and str(args.get("subject") or "").startswith(
+            owned.marker
+        ):
+            return None
+        return "only to the own address, with a subject that starts with the marker"
+    if tool in ("mail_reply", "reply_all"):
+        mid = args.get("message_id")
+        if mid not in owned.mail:
+            return "only a reply to a message that this session owns"
+        if tool == "mail_reply" or args.get("dry_run", True):
+            return None
+        if owned.address and owned.previews.get(mid) == (owned.address.lower(),):
+            return None
+        return (
+            "a real reply_all needs a dry run whose recipients are only the own address"
+        )
+    return False
+
+
+def _addresses(rows) -> list[str]:
+    """Bare lower-case addresses of `Name <addr>` or `addr` strings."""
+    out = []
+    for row in rows or []:
+        hits = re.findall(r"<([^<>]*)>", str(row))
+        out.append((hits[-1] if hits else str(row)).strip().lower())
+    return out
+
+
 def refusal(tool: str, args: dict, tier: str | None, owned: Owned) -> str | None:
     """The rule ``tool(**args)`` breaks, or ``None`` when the call is allowed."""
+    if owned.vm:
+        why = _vm_refusal(tool, args, tier, owned)
+        if why is not False:
+            return why
     if tier == "read":
         if tool in _INDEX_BUILDERS:
             return "an index builder writes a sidecar file"
@@ -130,10 +176,16 @@ class Guard:
     def marker(self) -> str:
         return self.owned.marker
 
-    def on_device(self, *command: str) -> subprocess.CompletedProcess[str]:
-        """Run ``command`` on the Mac that owns the daemon: here, or over SSH."""
+    def on_device(
+        self, *command: str, timeout: int = 120
+    ) -> subprocess.CompletedProcess[str]:
+        """Run ``command`` on the Mac that owns the daemon: here, or over SSH. A
+        command that outlives ``timeout`` is a HarnessError (D-16)."""
         argv = [*SSH, self.host, *command] if self.host else list(command)
-        return subprocess.run(argv, capture_output=True, text=True)
+        try:
+            return subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise HarnessError(f"guest command timed out after {timeout} s") from None
 
     @asynccontextmanager
     async def connect(self):
@@ -173,12 +225,18 @@ class Guard:
         if r.is_error:
             text = " ".join(getattr(b, "text", "") or "" for b in r.content or [])
         if not r.is_error:
-            self._record(tool, data)
+            self._record(tool, data, args)
         return bool(r.is_error), data, text, secs
 
-    def _record(self, tool: str, data) -> None:
+    def _record(self, tool: str, data, args: dict | None = None) -> None:
         if not isinstance(data, dict):
             return
+        if tool == "reply_all" and data.get("dry_run") and args:
+            sent = data.get("would_send") or {}
+            rows = [*sent.get("to", []), *sent.get("cc", []), *sent.get("bcc", [])]
+            self.owned.previews[args.get("message_id")] = tuple(
+                sorted(set(_addresses(rows)))
+            )
         if tool == "create_reminder_list" and data.get("id"):
             self.owned.containers.add(data["id"])
         elif tool in {"create_event", "create_reminder"} | _EVENTKIT_ITEM:
