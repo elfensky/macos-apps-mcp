@@ -158,6 +158,8 @@ def results(junit_text: str) -> tuple[dict[str, str], str | None]:
                 harness = public_line(f"{name} did not pass: {value}")
             continue
         values[key].append(value)
+    if harness is None and not any(values.values()):
+        harness = "no key test ran"  # a smoke alone is not an acceptance run
     lines = {k: _key_value(v) for k, v in values.items()}
     return settle(lines, harness), harness
 

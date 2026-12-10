@@ -121,8 +121,15 @@ def test_results_non_key_test_that_did_not_pass_is_a_harness_error():
     assert harness is not None
     assert "test_harness_smoke" in harness
     assert lines["m10"] == "not run"
-    lines, harness = vm_acceptance.results(suite(case("test_harness_smoke")))
+    text = suite(case("test_harness_smoke"), case("test_m10_x"))
+    lines, harness = vm_acceptance.results(text)
     assert harness is None
+
+
+def test_results_a_smoke_alone_is_no_acceptance_run():
+    lines, harness = vm_acceptance.results(suite(case("test_harness_smoke")))
+    assert harness == "no key test ran"
+    assert set(lines.values()) == {"not run"}
 
 
 @pytest.mark.parametrize("text", ["", suite(), "<not xml"])
