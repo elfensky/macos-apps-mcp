@@ -503,18 +503,42 @@ def test_dovecot_with_an_open_port_and_no_greeting_is_not_in_place(ctx, capsys):
     )
     with pytest.raises(vm_tart.HarnessError, match="no IMAP greeting"):
         vg.dovecot_apply(g, ctx)
+    g.imap = "* BYE Server shutting down."  # an answer, but not the greeting
+    assert not vg._imap_ready(g)
 
 
 def test_new_dovecot_config_unloads_the_running_daemon(ctx):
     g = FakeGuest(ctx)
     vg.conf_apply(g, ctx)
-    assert any("bootout system/test.vm.dovecot" in " ".join(w) for w in g.writes)
-    assert "default_vsz_limit = unlimited" in vg.fixture("dovecot.conf")
+    unload = re.compile(r"launchctl bootout system/test\.vm\.dovecot(\s|$)")
+    texts = [" ".join(w) for w in g.writes]
+    first = next(i for i, w in enumerate(texts) if unload.search(w))
+    assert first < next(i for i, w in enumerate(texts) if "doveconf" in w)
+    assert re.search(
+        r"^default_vsz_limit = unlimited$", vg.fixture("dovecot.conf"), re.M
+    )
+
+
+def test_doctor_opens_every_automation_app_first(monkeypatch):
+    from macos_apps_mcp.runtime import BUNDLE_IDS
+
+    opened = []
+
+    def sh(dest, *cmd, **kw):
+        opened.append(cmd[-1])
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(vm_tart, "sh", sh)
+    monkeypatch.setattr(vm_tart.time, "sleep", lambda s: None)
+    monkeypatch.setattr(vm_tart, "doctor", lambda dest, bound=60: {})
+    vg.Guest("fake").doctor()
+    assert opened == list(BUNDLE_IDS.values())
 
 
 def test_updates_hold_without_the_check_key_that_macos_removes(ctx):
     g = FakeGuest(ctx)
-    reads = {k: "0" for k in vg.UPDATE_KEYS[1:]}
+    assert "AutomaticCheckEnabled" not in vg.HELD_UPDATE_KEYS
+    reads = {k: "0" for k in vg.HELD_UPDATE_KEYS}
     g.out = lambda *cmd, **kw: reads.get(cmd[-1])  # AutomaticCheckEnabled is gone
     assert vg.updates_check(g, ctx)
     reads["AutomaticDownload"] = "1"
