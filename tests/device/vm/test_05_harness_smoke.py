@@ -4,6 +4,7 @@ maps to `harness: error`, never to a key line."""
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 import pytest
 
@@ -47,4 +48,4 @@ def test_harness_smoke(vm, guard):
 
     # the host captures the clone's window; no page key may be in it (D-54)
     shot = screenshot(vm, "harness-smoke")
-    assert shot is not None and shot.stat().st_size > 0, "screenshot"
+    assert isinstance(shot, Path) and shot.stat().st_size > 0, f"screenshot: {shot}"

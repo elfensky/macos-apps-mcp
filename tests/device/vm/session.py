@@ -317,7 +317,14 @@ async def installed_shim(vm: VmSession, owned: Owned):
     opts = [w for o in vm_tart.SSH_OPTIONS for w in ("-o", o)]
     shim = f"{vm.home}/.local/bin/macos-apps-mcp"
     transport = StdioTransport(command="ssh", args=[*opts, vm.dest, shim, "shim"])
-    async with Client(transport, init_timeout=SHIM_INIT_S) as client:
+    async with contextlib.AsyncExitStack() as stack:
+        try:  # a shim that does not come up (an initialize timeout too) is no result
+            client = await stack.enter_async_context(
+                Client(transport, init_timeout=SHIM_INIT_S)
+            )
+        except Exception as exc:
+            why = public_line(str(exc))[:120]
+            raise HarnessError(f"the installed shim did not start: {why}") from None
         yield GuardedClient(client, owned)
 
 
@@ -375,6 +382,7 @@ class OpenWatch:
     alert_seen: bool = False
     alert_ended: bool = False
     sample_pid: int | None = None  # the pid that `sample` read (M12)
+    late_polls: int = 0  # polls past 30 s before the answer, failed ones too (M12)
 
 
 def watch_open(
@@ -394,11 +402,14 @@ def watch_open(
     end = t0 + UPGRADE_WAIT_S
     while time.monotonic() < end:
         seen = look(vm)
+        now = time.monotonic()
+        answer = seen is not None and seen[2] == want
+        if w.start_s is None and now - t0 > 30 and not answer:
+            w.late_polls += 1
         if seen is None:
             time.sleep(0.5)
             continue
         pid, alert, build = seen
-        now = time.monotonic()
         if pid and pid not in w.pids:
             w.pids.append(pid)
         if alert and not w.alert_seen:
@@ -438,13 +449,8 @@ def shot(vm: VmSession, label: str) -> str:
     """A screenshot under `screens/`, noted in `screens/index.txt`. A page key in the
     Safari URL withholds it: that is a note, not a failure of the open (D-54)."""
     (vm.evidence / "screens").mkdir(parents=True, exist_ok=True)
-    path = screenshot(vm, f"screens/{label}")
-    if path is not None:
-        note = path.name
-    elif Driver(vm).safari_url() == "":  # `safari_url` reads an error as ""
-        note = WITHHELD_UNREAD
-    else:
-        note = WITHHELD_KEY
+    got = screenshot(vm, f"screens/{label}")
+    note = got.name if isinstance(got, Path) else got  # the reason it acted on
     with (vm.evidence / "screens/index.txt").open("a") as f:
         f.write(f"{label}: {note}\n")
     return note
@@ -467,13 +473,14 @@ def _keyed(url: str | None) -> bool:
     return url is not None and vm_tart.has_query(url)
 
 
-def screenshot(vm: VmSession, label: str) -> Path | None:
+def screenshot(vm: VmSession, label: str) -> Path | str:
     """The host captures the clone's window (D-54). With a page key in the Safari URL
     (a query), wait up to 10 s for the redirect. The capture lands outside the
     evidence folder; the URL is read again after it, and a key before or after means
-    the capture is deleted and None comes back: no crop can be shown to cover the
-    address bar. Only the URL of the FRONT Safari window is read (`safari_url`). The
-    URL is never stored."""
+    the capture is deleted and the reason comes back (WITHHELD_KEY, or WITHHELD_UNREAD
+    for a read that failed): no crop can be shown to cover the address bar. Only
+    the URL of the FRONT Safari window is read (`safari_url`). The URL is never
+    stored."""
     driver = Driver(vm)
     url = driver.safari_url()
     end = time.monotonic() + 10
@@ -484,8 +491,11 @@ def screenshot(vm: VmSession, label: str) -> Path | None:
     try:
         shot = tmp / "shot.png"
         vm_tart.screenshot(vm.name, shot)
-        if _keyed(url) or _keyed(driver.safari_url()):
-            return None
+        reads = (url, driver.safari_url())
+        if any(map(_keyed, reads)):
+            # `safari_url` reads an error as "": that is no key, only no reading
+            seen = any(u and vm_tart.has_query(u) for u in reads)
+            return WITHHELD_KEY if seen else WITHHELD_UNREAD
         vm.evidence.mkdir(parents=True, exist_ok=True)
         path = vm.evidence / f"{label}.png"
         shutil.move(shot, path)

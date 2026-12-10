@@ -298,16 +298,20 @@ def test_screenshot_with_no_key_lands_in_the_evidence(shots, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "urls",
+    "urls, why",
     [
-        ["http://127.0.0.1:1/key?to=/health"],  # the redirect never came
-        ["http://127.0.0.1:1/health", "http://127.0.0.1:1/key?to=/health"],  # key after
-        ["", ""],  # an unread URL fails closed
+        (["http://127.0.0.1:1/key?to=/health"], ses.WITHHELD_KEY),  # no redirect came
+        (
+            ["http://127.0.0.1:1/health", "http://127.0.0.1:1/key?to=/"],
+            ses.WITHHELD_KEY,
+        ),
+        (["", ""], ses.WITHHELD_UNREAD),  # an unread URL fails closed
+        (["", "http://127.0.0.1:1/key?to=/"], ses.WITHHELD_KEY),  # a key wins
     ],
 )
-def test_screenshot_with_a_key_keeps_no_file(shots, tmp_path, urls):
+def test_screenshot_with_a_key_keeps_no_file(shots, tmp_path, urls, why):
     shots["urls"] = list(urls)
-    assert ses.screenshot(FakeVm(evidence=tmp_path / "ev"), "s1") is None
+    assert ses.screenshot(FakeVm(evidence=tmp_path / "ev"), "s1") == why
     assert not list((tmp_path / "ev").glob("*")) if (tmp_path / "ev").exists() else True
 
 
@@ -575,7 +579,9 @@ def test_daemon_runs_reads_the_launchd_count():
 )
 def test_shot_notes_what_it_kept(monkeypatch, tmp_path, path, url, note):
     vm = FakeVm(evidence=tmp_path)
-    monkeypatch.setattr(ses, "screenshot", lambda vm, label: path and tmp_path / path)
+    monkeypatch.setattr(
+        ses, "screenshot", lambda vm, label: tmp_path / path if path else note
+    )
     monkeypatch.setattr(drv.Driver, "safari_url", lambda self: url)
     assert ses.shot(vm, "m10-open-finder") == note
     assert (tmp_path / "screens/index.txt").read_text() == f"m10-open-finder: {note}\n"
@@ -592,3 +598,88 @@ def test_screenshot_deletes_its_temporary_folder(shots, tmp_path, monkeypatch, u
     shots["urls"] = urls
     ses.screenshot(FakeVm(evidence=tmp_path / "ev"), "s1")
     assert not tmp.exists()
+
+
+def test_shot_notes_the_reason_the_screenshot_acted_on(shots, tmp_path, monkeypatch):
+    # every read of `screenshot` fails; a later read would show a clean URL
+    st = {"captured": False, "after": 0}
+
+    def capture(name, path):
+        st["captured"] = True
+        Path(path).write_bytes(b"png")
+
+    def url(self):
+        if not st["captured"]:
+            return ""
+        st["after"] += 1
+        return "" if st["after"] == 1 else "http://127.0.0.1:1/health"
+
+    monkeypatch.setattr(vm_tart, "screenshot", capture)
+    monkeypatch.setattr(drv.Driver, "safari_url", url)
+    assert ses.shot(FakeVm(evidence=tmp_path), "m10-dashboard") == ses.WITHHELD_UNREAD
+
+
+@pytest.mark.parametrize("ok", [True, False])
+def test_installed_shim_reads_a_start_failure_as_a_harness_error(monkeypatch, ok):
+    import asyncio
+
+    class FakeClient:
+        def __init__(self, transport, init_timeout=None):
+            assert init_timeout == ses.SHIM_INIT_S
+
+        async def __aenter__(self):
+            if not ok:  # FastMCP's text for an initialize that timed out
+                raise RuntimeError("Client failed to connect: initialize timed out")
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(ses, "Client", FakeClient)
+
+    async def enter():
+        async with ses.installed_shim(FakeVm(), owned=None) as client:
+            return client
+
+    if ok:
+        assert isinstance(asyncio.run(enter()), ses.GuardedClient)
+    else:
+        with pytest.raises(HarnessError, match="installed shim did not start"):
+            asyncio.run(enter())
+
+
+@pytest.mark.parametrize(
+    "looks, want",
+    [
+        ([None, (1, False, ""), None], False),
+        ([None, None, (1, True, "")], True),
+        ([None], HarnessError),  # ssh failed for the whole window
+    ],
+)
+def test_alert_after_open_needs_a_reading(clock, monkeypatch, looks, want):
+    from tests.device.vm import test_20_dock_spotlight as t20
+
+    monkeypatch.setattr(t20, "look", ses.look)  # the clock's scripted look
+    clock["looks"] = [(0, seen) for seen in looks]
+    if want is HarnessError:
+        with pytest.raises(HarnessError, match="no reading"):
+            t20.alert_after_open(FakeVm())
+    else:
+        assert t20.alert_after_open(FakeVm()) is want
+
+
+def test_watch_open_counts_the_polls_past_30_s_before_the_answer(clock):
+    clock["looks"] = [
+        (0, (10, False, "old")),
+        (31, None),
+        (0.5, None),
+        (1, (11, False, "new")),
+    ]
+    w = ses.watch_open(FakeVm(), "new", 0.0, 10, "m10")
+    assert w.late_polls == 2 and w.start_s is not None  # the failed looks count
+
+
+def test_watch_open_answer_in_the_first_late_poll_counts_none(clock):
+    clock["looks"] = [(0, (10, False, "old")), (31, (11, False, "new"))]
+    w = ses.watch_open(FakeVm(), "new", 0.0, 10, "m10")
+    assert w.late_polls == 0 and w.start_s > 30

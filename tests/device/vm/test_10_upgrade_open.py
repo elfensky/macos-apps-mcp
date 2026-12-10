@@ -52,15 +52,21 @@ def m12_word(sample_text: str, policy_text: str) -> str:
     return "yes" if frames and not python and policy else "unclear"
 
 
-def m12_skip(start_s: float, sampled: bool) -> str | None:
+def m12_skip(start_s: float, sampled: bool, late_polls: int) -> str | None:
     """Why M12 has no evidence to read, or None. The bound is LATER than 30 s. A slow
-    start whose answer came in the first poll past 30 s left no time for a sample:
-    that is a gap of the read, not a failure of the app."""
+    start whose answer came in the first poll past 30 s (`late_polls` 0: no poll
+    past 30 s before the answer) left no time for a sample: that is a gap of the
+    read, not a failure of the app. Any other late start with no sample is a
+    HarnessError: the polls (or their reads) failed to start it."""
     if start_s <= SLOW_START_S:
         return f"not available: the start took {start_s:g} s"
-    if not sampled:
+    if sampled:
+        return None
+    if late_polls == 0:
         return f"not available: the start took {start_s:g} s, before a sample began"
-    return None
+    raise HarnessError(
+        f"the start took {start_s:g} s and {late_polls} polls past 30 s began no sample"
+    )
 
 
 def test_m10_upgrade_open_restarts_the_daemon_once(vm):
@@ -86,18 +92,23 @@ def test_m10_upgrade_open_restarts_the_daemon_once(vm):
     line = wait_open_line(vm, before) if w.start_s is not None else None
     restarts = daemon_runs(vm) - runs  # counted by launchd, not sampled
     vm.state["open_finder"] = {"line": line, "dashboard": shot(vm, "m10-dashboard")}
-    vm.state["m12"] = {"start_s": w.start_s, "sampled": w.sample_pid is not None}
+    sampled = w.sample_pid is not None
+    m12 = {"start_s": w.start_s, "sampled": sampled, "late_polls": w.late_polls}
+    vm.state["m12"] = m12
     (vm.evidence / "m12-start.txt").write_text(
-        f"start_s: {w.start_s}\nsampled: {w.sample_pid is not None}\n"
+        f"start_s: {w.start_s}\nsampled: {sampled}\nlate_polls: {w.late_polls}\n"
     )
     if w.start_s is not None and w.start_s > SLOW_START_S:
         # D-43: the policy lines of the start, after the answer
-        policy = vm.sh(
+        done = vm.sh(
             *("/usr/bin/log", "show", "--start", since, "--style", "compact"),
             *("--predicate", 'process == "syspolicyd" OR process == "amfid"'),
             timeout=170,
-        ).stdout
-        (vm.evidence / "m12-policy.txt").write_text(policy or "")
+        )
+        if done.returncode != 0:  # M12 reads it; M10 does not depend on it
+            m12["policy_error"] = f"log show exited {done.returncode}"
+        else:
+            (vm.evidence / "m12-policy.txt").write_text(done.stdout or "")
         text = vm.sh("cat", sample, timeout=60).stdout if w.sample_pid else ""
         (vm.evidence / "m12-sample.txt").write_text(text or "")
 
@@ -124,9 +135,11 @@ def test_m12_start_delay_evidence(vm):
     state = vm.state.get("m12")
     if state is None or state["start_s"] is None:
         pytest.skip("not exercised: the m10 test did not read a start")
-    why = m12_skip(state["start_s"], state["sampled"])
+    why = m12_skip(state["start_s"], state["sampled"], state["late_polls"])
     if why:
         pytest.skip(why)
+    if state.get("policy_error"):
+        raise HarnessError(state["policy_error"])  # never an `unclear` from no read
     sample = vm.evidence / "m12-sample.txt"
     if not sample.is_file() or sample.stat().st_size == 0:
         raise HarnessError("sample ran and wrote nothing")  # a tool fault, not the app
