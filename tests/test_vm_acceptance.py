@@ -413,6 +413,17 @@ def test_main_harness_error_keeps_the_clone(fake_run, monkeypatch):
     assert fake_run["pytest"] == []
 
 
+def test_main_unexpected_error_is_a_harness_error(fake_run, monkeypatch):
+    def broken(dest):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(vm_acceptance, "postfix_check", broken)
+    assert vm_acceptance.main(argv(fake_run)) == 2
+    out = (fake_run["evidence"] / "vm-results.md").read_text()
+    assert out.endswith("harness: error: the runner failed: OSError\n")
+    assert fake_run["down"] == [True]
+
+
 def test_main_select_is_a_partial_run(fake_run):
     assert vm_acceptance.main(argv(fake_run, "--select", "m13")) == 2
     out = (fake_run["evidence"] / "vm-results.md").read_text()
