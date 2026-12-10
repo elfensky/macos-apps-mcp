@@ -39,6 +39,9 @@ CALL_BOUND_S = 600  # client side only
 ENDED = "daemon connection ended without a result"
 RISK = "MAY HAVE COMPLETED"
 CONNECT_S = 2.0  # a refused connect answers in about 0.1 s; a longer call was in flight
+# A unix-socket connect that found no listener (ECONNREFUSED) or no socket file
+# (ENOENT): the call never reached a daemon.
+REFUSED = ("[Errno 61]", "[Errno 2]")
 
 
 def m11_reading(error: str, ran: float, returned: list[tuple[float, float]], t0: float):
@@ -46,17 +49,20 @@ def m11_reading(error: str, ran: float, returned: list[tuple[float, float]], t0:
     `returned`: (seconds, end time) of each call that returned; `t0`: the time of the
     open (both monotonic).
 
-    None: the uncertain-outcome text, M11 goes on to its reads. `failed: ...`: the
-    call was in flight (it ran past a connect) and ended without that text, the
-    regression M11 exists to catch. A `not exercised` reason: a refusal at connect
-    after a call that returned after the open, so the daemon finished that call in
-    its graceful stop on SIGTERM (launchd sends SIGKILL only after the exit timeout,
-    5 s in the clone), a definite result. A HarnessError: a refusal at connect with
+    None: the uncertain-outcome text, M11 goes on to its reads. `failed: ...`: any
+    other end of a call that reached the daemon, the regression M11 exists to catch:
+    a call that ran past a connect, or a short error that is not a refused connect.
+    A `not exercised` reason: a refused connect after a call that returned after the
+    open (the stop cannot begin before it), so the daemon finished that call in its
+    graceful stop on SIGTERM (launchd sends SIGKILL only after the exit timeout, 5 s
+    in the clone), a definite result. A HarnessError (D-06): a refused connect with
     no call ending after the open, the restart between two calls."""
     if ENDED in error and RISK in error:
         return None
     if ran > CONNECT_S:
         return "failed: the call in flight ended without the uncertain-outcome text"
+    if not any(code in error for code in REFUSED):
+        return "failed: the call reached the daemon and ended without that text"
     if returned and returned[-1][1] > t0:
         ran = returned[-1][0]
         return (

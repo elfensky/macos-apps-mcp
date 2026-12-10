@@ -250,8 +250,10 @@ def test_m11_reading_tells_a_graceful_stop_from_a_restart_between_calls():
     for returned in ([], [(6.5, 90.0)]):  # no call ended after the open
         with pytest.raises(HarnessError, match="between two calls"):
             m11_reading(refused, 0.1, returned, 100.0)
-    with pytest.raises(HarnessError):  # one phrase alone, at connect
-        m11_reading(ENDED, 0.1, [], 100.0)
+    gone = "Error calling tool 'mail_index_bodies': [Errno 2] No such file"
+    assert m11_reading(gone, 0.1, [(12.4, 108.0)], 100.0).startswith("not exercised")
+    with pytest.raises(HarnessError, match="between two calls"):
+        m11_reading(gone, 0.1, [], 100.0)
 
 
 def test_m11_reading_fails_a_call_in_flight_with_no_risk_text():
@@ -265,15 +267,41 @@ def test_m11_reading_fails_a_call_in_flight_with_no_risk_text():
     assert m11_reading(ENDED, 8.0, [], 100.0) == failed  # one phrase is not enough
 
 
+def test_m11_reading_fails_a_short_error_that_is_no_refused_connect():
+    from tests.device.vm.test_60_uncertain_outcome import ENDED, m11_reading
+
+    failed = "failed: the call reached the daemon and ended without that text"
+    reset = "Error calling tool 'mail_index_bodies': connection reset by peer"
+    after_open = [(6.5, 90.0), (8.0, 105.0)]
+    assert m11_reading(reset, 1.5, after_open, 100.0) == failed  # not `not exercised`
+    assert m11_reading(reset, 1.5, [], 100.0) == failed  # not a harness error
+    assert m11_reading(ENDED, 0.1, [], 100.0) == failed  # one phrase is not enough
+
+
 def test_m12_skip_reads_no_evidence_as_not_available():
     from tests.device.vm.test_10_upgrade_open import m12_skip
 
-    assert m12_skip(30.0, False) == "not available: the start took 30 s"  # not LATER
-    assert m12_skip(12.5, True) == "not available: the start took 12.5 s"
-    assert m12_skip(31.0, False) == (
+    assert m12_skip(30.0, False, 0) == "not available: the start took 30 s"  # LATER
+    assert m12_skip(12.5, True, 0) == "not available: the start took 12.5 s"
+    assert m12_skip(31.0, False, 0) == (
         "not available: the start took 31 s, before a sample began"
     )
-    assert m12_skip(30.5, True) is None
+    assert m12_skip(30.5, True, 4) is None
+    with pytest.raises(HarnessError, match="3 polls past 30 s began no sample"):
+        m12_skip(42.0, False, 3)  # e.g. every look past 30 s failed
+
+
+def test_m12_reads_a_failed_log_show_as_a_harness_error(tmp_path):
+    from types import SimpleNamespace
+
+    from tests.device.vm.test_10_upgrade_open import test_m12_start_delay_evidence
+
+    state = {"start_s": 40.0, "sampled": True, "late_polls": 5}
+    vm = SimpleNamespace(evidence=tmp_path, state={"m12": state})
+    (tmp_path / "m12-sample.txt").write_text("Call graph:\n  _start\n")
+    state["policy_error"] = "log show exited 1"
+    with pytest.raises(HarnessError, match="log show exited 1"):
+        test_m12_start_delay_evidence(vm)
 
 
 def _deploy_rel(name: str) -> str:

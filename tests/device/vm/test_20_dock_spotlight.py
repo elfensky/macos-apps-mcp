@@ -31,6 +31,23 @@ NO_ALERT_S = 20
 INDEX_WAIT_S = 60
 
 
+def alert_after_open(vm) -> bool:
+    """An alert within NO_ALERT_S of the open. A failed look is no reading, and a
+    window with no reading at all is a HarnessError, never "no alert"."""
+    alert = read = False
+    end = time.monotonic() + NO_ALERT_S
+    while time.monotonic() < end and not alert:
+        seen = look(vm)  # None: a failed read
+        if seen is not None:
+            read, alert = True, seen[1]
+        time.sleep(0.5)
+    if not read:
+        raise HarnessError(
+            f"no reading of the guest in the {NO_ALERT_S} s after the open"
+        )
+    return alert
+
+
 def _open_restarts_nothing(vm, open_it, label: str) -> None:
     ensure_installed(vm, ("build1",))
     pid = daemon_pid(vm)
@@ -39,12 +56,7 @@ def _open_restarts_nothing(vm, open_it, label: str) -> None:
     before = open_log_count(vm)
     no_probe_running(vm)
     open_it()
-    alert = False
-    end = time.monotonic() + NO_ALERT_S
-    while time.monotonic() < end and not alert:
-        seen = look(vm)  # None: a failed read, no reading
-        alert = seen is not None and seen[1]
-        time.sleep(0.5)
+    alert = alert_after_open(vm)
     line = wait_open_line(vm, before)
     shot(vm, label)
     assert not alert, f"the {label} open showed an alert"
