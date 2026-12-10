@@ -724,8 +724,15 @@ def gatekeeper_apply(g: Guest, c: Ctx) -> None:
         raise HarnessError("Gatekeeper stayed off after --global-enable")
 
 
+# macOS 27 removes AutomaticCheckEnabled after each boot (seen 2026-12-10); the other
+# three keys hold, and a check with no download and no install changes nothing
+HELD_UPDATE_KEYS = UPDATE_KEYS[1:]
+
+
 def updates_check(g: Guest, c: Ctx) -> bool:
-    return all(g.out("defaults", "read", UPDATE_DOMAIN, k) == "0" for k in UPDATE_KEYS)
+    return all(
+        g.out("defaults", "read", UPDATE_DOMAIN, k) == "0" for k in HELD_UPDATE_KEYS
+    )
 
 
 def updates_apply(g: Guest, c: Ctx) -> None:
