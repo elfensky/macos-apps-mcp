@@ -6,7 +6,8 @@ The control (D-40): with Mail frontmost the same call puts the text first. The D
 baseline is taken AFTER the control (its last write + 120 s), so only the call under
 test can add a row; the read at the last write's return + 120 s reads no new `Re:` row
 (D-15). Right before the call, System Events must read TextEdit frontmost, else a
-HarnessError; the time from that read to the call is recorded.
+HarnessError. The times from that read to the shim connect and to the call's return
+are recorded; D-45's 2 s is not enforced.
 """
 
 from __future__ import annotations
@@ -71,9 +72,9 @@ def test_m14_reply_after_focus_change_places_text_or_refuses(vm, guard):
         t_read = time.monotonic()
         if front != TEXTEDIT:
             raise HarnessError(f"System Events reads {front} frontmost, not TextEdit")
-        t_call = time.monotonic()
+        stamps: dict = {}
         is_error, _d, text, _s = call(
-            guard, "mail_reply", reply_body="VMTEST-D-1", **args
+            guard, "mail_reply", reply_body="VMTEST-D-1", stamps=stamps, **args
         )
         wrote(vm)
         t_return = time.monotonic()
@@ -92,7 +93,8 @@ def test_m14_reply_after_focus_change_places_text_or_refuses(vm, guard):
         "m14",
         f"after focus change: {outcome} frontmost=TextEdit"
         f" focus_to_read_ms={int((t_read - t_focus) * 1000)}"
-        f" read_to_call_ms={int((t_call - t_read) * 1000)}"
+        f" read_to_connect_ms={int((stamps['connect'] - t_read) * 1000)}"
+        f" read_to_return_ms={int((t_return - t_read) * 1000)}"
         f" window_open_ms={open_ms}",
     )
     if is_error:
