@@ -512,6 +512,15 @@ def test_new_dovecot_config_unloads_the_running_daemon(ctx):
     assert "default_vsz_limit = unlimited" in vg.fixture("dovecot.conf")
 
 
+def test_updates_hold_without_the_check_key_that_macos_removes(ctx):
+    g = FakeGuest(ctx)
+    reads = {k: "0" for k in vg.UPDATE_KEYS[1:]}
+    g.out = lambda *cmd, **kw: reads.get(cmd[-1])  # AutomaticCheckEnabled is gone
+    assert vg.updates_check(g, ctx)
+    reads["AutomaticDownload"] = "1"
+    assert not vg.updates_check(g, ctx)
+
+
 def test_calendar_that_was_not_made_is_not_reported_done(ctx, capsys):
     g = FakeGuest(ctx, bulk=ctx.bulk)
     g.ek = "failed"
