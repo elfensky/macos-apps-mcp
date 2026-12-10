@@ -232,3 +232,22 @@ def test_m12_word_reads_the_sample_and_the_policy_log():
     assert m12_word(tail, policy) == "no"  # the 3.14 tail-call interpreter
     vector = "  + 9 _PyEval_Vector  (in macos-apps-mcp) + 8 [0x1]\n"
     assert m12_word(native + vector, policy) == "no"
+
+
+def test_m11_reading_tells_a_graceful_stop_from_a_restart_between_calls():
+    from tests.device.vm.test_60_uncertain_outcome import ENDED, RISK, m11_reading
+
+    refused = "Error calling tool 'mail_index_bodies': [Errno 61] Connection refused"
+    risk = f"{ENDED} — the operation {RISK}; check the audit log"
+    assert m11_reading(risk, [], 100.0) is None  # the real result goes on
+    assert m11_reading(risk, [(6.5, 90.0)], 100.0) is None
+    why = m11_reading(refused, [(6.5, 90.0), (12.4, 108.0)], 100.0)
+    assert why == (
+        "not exercised: the daemon finished the call before it stopped "
+        "(graceful stop, 12 s)"
+    )
+    for returned in ([], [(6.5, 90.0)]):  # no call ended after the open
+        with pytest.raises(HarnessError, match="between two calls"):
+            m11_reading(refused, returned, 100.0)
+    with pytest.raises(HarnessError):  # one phrase alone is not the text
+        m11_reading(ENDED, [], 100.0)
