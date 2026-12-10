@@ -315,6 +315,25 @@ def test_screenshot_with_a_key_keeps_no_file(shots, tmp_path, urls, why):
     assert not list((tmp_path / "ev").glob("*")) if (tmp_path / "ev").exists() else True
 
 
+def test_screenshot_withholds_a_key_seen_before_the_capture_only(
+    shots, tmp_path, monkeypatch
+):
+    # the key stays for the whole 10 s wait; the read after the capture is clean
+    st = {"captured": False}
+
+    def capture(name, path):
+        st["captured"] = True
+        Path(path).write_bytes(b"png")
+
+    def url(self):
+        return "http://127.0.0.1:1/health" if st["captured"] else "http://h/k?to=/"
+
+    monkeypatch.setattr(vm_tart, "screenshot", capture)
+    monkeypatch.setattr(drv.Driver, "safari_url", url)
+    assert ses.screenshot(FakeVm(evidence=tmp_path / "ev"), "s1") == ses.WITHHELD_KEY
+    assert not (tmp_path / "ev").exists() or not list((tmp_path / "ev").iterdir())
+
+
 def test_a_failed_capture_leaves_nothing_in_the_evidence(shots, tmp_path):
     shots["fail"] = True
     with pytest.raises(HarnessError):
