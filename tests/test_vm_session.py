@@ -667,19 +667,25 @@ def test_installed_shim_reads_a_start_failure_as_a_harness_error(monkeypatch, ok
             asyncio.run(enter())
 
 
+NO = (1, False, "")
+
+
 @pytest.mark.parametrize(
     "looks, want",
     [
-        ([None, (1, False, ""), None], False),
-        ([None, None, (1, True, "")], True),
-        ([None], HarnessError),  # ssh failed for the whole window
+        ([(0, None), (16, NO)], False),  # a reading in the last 5 s
+        ([(0, None), (0, None), (0, (1, True, ""))], True),
+        ([(0, None)], HarnessError),  # ssh failed for the whole window
+        ([(0, None), (0, NO), (0, None)], HarnessError),  # then 19 s of failed looks
+        ([(0, NO), (14, NO)], HarnessError),  # the last reading 5.5 s before the end
+        ([(0, NO), (15, NO)], False),
     ],
 )
 def test_alert_after_open_needs_a_reading(clock, monkeypatch, looks, want):
     from tests.device.vm import test_20_dock_spotlight as t20
 
     monkeypatch.setattr(t20, "look", ses.look)  # the clock's scripted look
-    clock["looks"] = [(0, seen) for seen in looks]
+    clock["looks"] = list(looks)
     if want is HarnessError:
         with pytest.raises(HarnessError, match="no reading"):
             t20.alert_after_open(FakeVm())

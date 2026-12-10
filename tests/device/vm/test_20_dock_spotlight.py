@@ -28,24 +28,29 @@ pytestmark = [pytest.mark.device, pytest.mark.vm]
 
 APP_NAME = "macos-apps-mcp"  # the Dock tile and the Spotlight query
 NO_ALERT_S = 20
+FRESH_S = 5  # "no alert" needs a reading in the last FRESH_S of the window
 INDEX_WAIT_S = 60
 
 
 def alert_after_open(vm) -> bool:
-    """An alert within NO_ALERT_S of the open. A failed look is no reading, and a
-    window with no reading at all is a HarnessError, never "no alert"."""
-    alert = read = False
+    """An alert within NO_ALERT_S of the open. A failed look is no reading. "No
+    alert" needs a reading in the last FRESH_S of the window: an early reading and
+    then only failed looks prove nothing about the rest (HarnessError)."""
+    last_read = None
     end = time.monotonic() + NO_ALERT_S
-    while time.monotonic() < end and not alert:
+    while time.monotonic() < end:
         seen = look(vm)  # None: a failed read
         if seen is not None:
-            read, alert = True, seen[1]
+            if seen[1]:
+                return True
+            last_read = time.monotonic()
         time.sleep(0.5)
-    if not read:
+    if last_read is None or last_read < end - FRESH_S:
         raise HarnessError(
-            f"no reading of the guest in the {NO_ALERT_S} s after the open"
+            f"no reading of the guest in the last {FRESH_S} s of the {NO_ALERT_S} s "
+            "after the open"
         )
-    return alert
+    return False
 
 
 def _open_restarts_nothing(vm, open_it, label: str) -> None:
