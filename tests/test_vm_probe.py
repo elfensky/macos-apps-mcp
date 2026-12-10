@@ -70,3 +70,19 @@ def test_vm_probe_selftest_ok(vp):
     with contextlib.redirect_stdout(out):
         assert vp.main(["selftest"]) == 0
     assert out.getvalue().splitlines()[-1].startswith("selftest: ok")
+
+
+def test_no_prompting_form_of_an_api_in_the_probe():
+    """A prompt in the clone waits for a person who is not there (D-10)."""
+    banned = (
+        "TrustedWithOptions",
+        "kAXTrustedCheckOptionPrompt",
+        "CGRequestScreenCaptureAccess",
+        "CGRequestPostEventAccess",
+        "CGRequestListenEventAccess",
+        "requestAccess",
+    )
+    for f in (PROBE, PROBE.with_name("reply_gui_probe.py")):
+        text = f.read_text("utf-8")
+        for name in banned:
+            assert name not in text, (f.name, name)

@@ -8,6 +8,7 @@ would turn the open into a reopen).
 
 from __future__ import annotations
 
+import contextlib
 import time
 
 from scripts import vm_tart
@@ -26,8 +27,10 @@ def parse(text: str) -> dict[str, str]:
 
 
 def probe(vm, sub: str, *args: str, timeout: int = 120) -> dict[str, str]:
-    """One probe subcommand as the bundle. An `error:` line, a failed open or an
-    expired bound is a HarnessError (the probe is a tool of the harness)."""
+    """One probe subcommand as the bundle. The probe is a tool of the harness, so a
+    HarnessError comes from: an `error:` or `refused:` line, a `FAIL` line, an empty
+    output (a crash: `open -W` exits 0 whatever the app does), anything on stderr, a
+    failed open, or an expired bound."""
     out_dir = f"{vm.guest_dir}/probe-out"
     stem = f"{out_dir}/{sub}-{time.time_ns()}"
     vm.must("mkdir", "-p", out_dir)
@@ -40,15 +43,23 @@ def probe(vm, sub: str, *args: str, timeout: int = 120) -> dict[str, str]:
             *args,
             timeout=timeout,
         )
-    except HarnessError:
-        vm.sh("pkill", "-f", "vm_probe[.]py", timeout=30)  # never leave a probe behind
+    except HarnessError as exc:
+        if "did not finish" not in str(exc):
+            raise  # an ssh failure (the host key, say) keeps its own reason
+        with contextlib.suppress(HarnessError):
+            vm.sh("pkill", "-f", "vm_probe[.]py", timeout=30)  # leave no probe behind
         raise HarnessError(f"probe {sub} did not finish in {timeout} s") from None
     if done.returncode != 0:
         raise HarnessError(f"probe {sub}: open exited {done.returncode}")
     text = vm.sh("cat", f"{stem}.txt", timeout=30).stdout or ""
+    err = vm.sh("cat", f"{stem}.err", timeout=30).stdout or ""
     for line in text.splitlines():
-        if line.startswith("error:"):
+        if line.startswith(("error:", "refused:")) or ": FAIL" in line:
             raise HarnessError(f"probe {sub}: {public_line(line)}")
+    if not text.strip():
+        raise HarnessError(f"probe {sub} printed nothing")
+    if err.strip():  # a traceback: its text stays in the guest
+        raise HarnessError(f"probe {sub} wrote to stderr")
     return parse(text)
 
 
