@@ -4,16 +4,16 @@ milestone: v0.11.0
 current_phase: "05.13"
 current_phase_name: VM acceptance harness
 status: executing
-stopped_at: "Phase 05.13: 4 of 8 plans are merged: plan 03 (PR 670, the open log), plan 01 (PR 672, the golden image; PR 676, the screenshot window owner), plan 02 (PR 677, the runner) and plan 04 (PR 678, the vm test scaffold). The owner sitting ran on 2026-12-10: mcp-golden holds the two test accounts, the signature, the driver grants (route ssh: Accessibility and five Automation grants for sshd-keygen-wrapper), the quote key ReplyQuotesOriginal, and the Contacts data grant (a second short owner step). image-check is ok before and after maintain, slow_call_s is 6.6, and one backup export exists. The driver proof (A5) and the read-only device suite (21 passed, 0 failed) passed in clones. mcp-golden-pre-sitting is kept until plan 08 ends. Next: wave 3 (plans 05 and 06), then 07, and 08 (the first full run); no plan after 01 asks for the owner. Issue 674 (doctor reports Contacts OK without the Contacts data grant) and issue 671 (a suspected stale EventKit store) are filed and not planned. Phase 05.12 plan 09 stays paused until the harness runs; plan 10 follows. Issues 611, 568, 585, 581, 626, 607, 609, 610 and 632 stay open. Open for the owner: the CodeQL default setup, the three UI-review items of the Health page, the page-key rotation (T-05.2-22), the Dependabot PRs 644 and 661. The installed app is build 1 (d76e2d6, signed, not notarized); release 0.16.1 is kept for rollback."
+stopped_at: "Phase 05.13: 7 of 8 plans are merged: plan 03 (PR 670), plan 01 (PR 672, PR 676), plan 02 (PR 677, fix PR 681), plan 04 (PR 678, fix PR 680), plan 05 (PR 683, fix PRs 684 and 687), plan 06 (PR 686, fix PR 690) and plan 07 (PR 688, fix PR 689). Every merged PR had an independent probe review; the findings and fixes are in 05.13-POSTMERGE-REVIEW.md. Open product issues: #674, #685. Next: plan 08, the first full run on public builds."
 last_updated: "2026-12-09T22:43:48.136Z"
 state_head: 27457747c6981d7b2c0860f66c666e2183068440
 progress:
   total_phases: 22
   completed_phases: 11
   total_plans: 120
-  completed_plans: 114
+  completed_plans: 117
 last_activity: 2026-12-10
-last_activity_desc: "Phase 05.13: wave 2 merged (plan 02 the runner, plan 04 the vm test scaffold)."
+last_activity_desc: "Phase 05.13: waves 3 and 4 merged (plan 05 the open checks, plan 06 the Mail checks, plan 07 the private-check hook and RELEASING)."
 ---
 
 # Project State
@@ -37,7 +37,7 @@ Discovery follow-up: 3475 default tests passed; independent review repeated 64 f
 The November 1 incident did not occur on MCP 2. The clipboard observation of #543 is #589 (FIX-26) in Phase 05.2.
 [Installed evidence](overnight/2026-11-04-installed-acceptance.md) separates each completed check from remaining acceptance.
 
-Progress: 114 of 120 plan files have completion summaries (Phase 05.13: 8 plans, 4 executed). The roadmap records eleven phase closures.
+Progress: 117 of 120 plan files have completion summaries (Phase 05.13: 8 plans, 7 executed). The roadmap records eleven phase closures.
 Their verification fingerprints are stale against current source. These counts do not establish current-build acceptance.
 
 ## Performance Metrics
