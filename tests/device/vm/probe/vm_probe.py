@@ -33,8 +33,9 @@ signal (SIGCONT) is sent in a `finally`, at exit, on SIGTERM/SIGINT and by a det
       running_mid= by_id= running_after=` (by_name, by_id: the last path part)
   hand-hash -> `hand-hash: result found=<windows with P0512HAND> hash=<12 hex>|none
       outgoing_id=<n>|unknown outgoing_count=`
-  stop-mail SECONDS [--wait S] -> `stop-mail: mail_pid=<n>`, then
-      `stop-mail: result mail_pid= window_seen=yes|no waited_ms= stopped_ms=`
+  stop-mail SECONDS [--wait S] [--after S] -> `stop-mail: mail_pid=<n>`, then
+      `stop-mail: result mail_pid= window_seen=yes|no waited_ms= after_ms= stopped_ms=`
+      (--after: the delay from the new window to the stop, 0 to 3 s)
   reply-read MARKER [--tail TEXT] -> `reply-read: text_first=yes|no
       quote_follows=yes|no chars=<n>` (the front Mail window's compose body; never
       the text; without --tail, quote_follows means "more text follows the marker")
@@ -623,6 +624,8 @@ def cmd_stop_mail(a) -> int:
         raise P.Refuse("seconds must be above 0 and at most 10")
     if not 0 < a.wait <= 300:
         raise P.Refuse("--wait must be above 0 and at most 300")
+    if not 0 <= a.after <= 3:
+        raise P.Refuse("--after must be 0 to 3")
     pid = P._mail_pid()
     say(f"stop-mail: mail_pid={pid}")  # first: the hand recovery is kill -CONT <n>
 
@@ -631,7 +634,13 @@ def cmd_stop_mail(a) -> int:
             w["num"] for w in P._cg_windows() if w["pid"] == pid and w["layer"] == 0
         }
 
-    res = {"mail_pid": pid, "window_seen": "no", "waited_ms": 0, "stopped_ms": 0}
+    res = {
+        "mail_pid": pid,
+        "window_seen": "no",
+        "waited_ms": 0,
+        "after_ms": 0,
+        "stopped_ms": 0,
+    }
     base = windows()
     t0 = time.monotonic()
     while time.monotonic() - t0 < a.wait:
@@ -642,6 +651,9 @@ def cmd_stop_mail(a) -> int:
     res["waited_ms"] = _ms(time.monotonic() - t0)
     try:
         if res["window_seen"] == "yes":
+            ta = time.monotonic()
+            _sleep_until(ta + a.after)  # PM-80: a later stop can land after the paste
+            res["after_ms"] = _ms(time.monotonic() - ta)
             t1 = time.monotonic()
             with mail_stopped(pid):
                 _sleep_until(t1 + a.seconds)
@@ -721,6 +733,7 @@ def _parser() -> tuple[argparse.ArgumentParser, list[str]]:
     sm = add("stop-mail", cmd_stop_mail)
     sm.add_argument("seconds", type=float)
     sm.add_argument("--wait", type=float, default=60.0)
+    sm.add_argument("--after", type=float, default=0.0)
     add("reply-read", cmd_reply_read, "marker").add_argument("--tail")
     add("windows-of-pid", cmd_windows_of_pid).add_argument("pid", type=int)
     add("ax-selftest", cmd_ax_selftest)
