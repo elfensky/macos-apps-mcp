@@ -11,6 +11,7 @@ from scripts import vm_tart
 from scripts.vm_tart import HarnessError
 from tests.device.vm.driver import Driver
 from tests.device.vm.probe_run import probe
+from tests.device.vm.session import build_stamp, ensure_installed, identity
 
 pytestmark = [pytest.mark.device, pytest.mark.vm]
 
@@ -35,3 +36,12 @@ def test_harness_smoke(vm, guard):
         "application process whose frontmost is true"
     )
     assert front, "the driver read no System Events process"
+
+    # D-60: the bundle reads a window through AX and posts keys to one pid
+    ax = probe(vm, "ax-selftest")
+    assert (ax.get("trusted"), ax.get("read")) == ("yes", "match"), "ax-selftest"
+    assert probe(vm, "key-selftest").get("changed") == "yes", "key-selftest"
+
+    # the upgrade route to build 1 (last: it restarts the daemon)
+    assert ensure_installed(vm, ("build1",)) == "build1"
+    assert identity(vm).get("build") == build_stamp(vm, vm.build1)

@@ -134,3 +134,37 @@ def test_vm_sheet_order():
 def test_sheet_order_covers_every_key():
     keys = {k for ks in SHEET_ORDER.values() for k in ks}
     assert keys == set(vm_tart.KEYS)
+
+
+def test_positive_control_returns_or_raises_a_harness_error():
+    from tests.device.vm.session import positive_control
+
+    assert positive_control("mail open", lambda: 7) == 7
+
+    def fails():
+        raise AssertionError("drafts() did not answer")
+
+    def breaks():
+        raise RuntimeError("boom")
+
+    for fn in (fails, breaks):
+        with pytest.raises(HarnessError) as exc:
+            positive_control("mail open", fn)
+        assert str(exc.value).startswith("positive control failed: mail open")
+        assert not isinstance(exc.value, AssertionError)
+
+
+def test_ensure_installed_needs_the_build_before_any_guest_command():
+    from tests.device.vm.session import VmSession, ensure_installed
+
+    calls: list = []
+
+    class Fake(VmSession):
+        def sh(self, *cmd, timeout=120):
+            calls.append(cmd)
+            raise AssertionError("no guest command may run")
+
+    vm = Fake(dest="d", name="mcp-dev-1", evidence=Path("/nonexistent"))
+    with pytest.raises(HarnessError, match="build1 is not set"):
+        ensure_installed(vm, ("build1",))
+    assert calls == []
