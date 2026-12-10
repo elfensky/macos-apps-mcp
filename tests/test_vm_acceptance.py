@@ -1106,43 +1106,35 @@ def test_private_result_kills_the_group_at_the_bound(tmp_path):
         pytest.fail("the runner's child outlived the bound")
 
 
-def test_private_result_leaves_no_output_in_a_pytest_traceback(tmp_path):
-    """A real pytest run with --tb=long and JUnit: the runner's output and its path
-    are in no file (D-51)."""
+def test_m19_leaves_no_output_in_a_pytest_traceback(tmp_path, monkeypatch):
+    """A real pytest run of the real test_m19 path, with the environment of the
+    runner's child and `PYTEST_ADDOPTS=--full-trace` set in the parent (it would show
+    the hidden frames): the runner's output and its path are in no file (D-51)."""
     import subprocess
     import sys
 
     marker = "ZQ7-RUNNER-OUTPUT"
     runner = fake_runner(tmp_path / "hidden-xk3", f"echo {marker}; echo '{marker}' >&2")
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--full-trace")
+    monkeypatch.setenv("MACOS_APPS_VM_PRIVATE_RUNNER", runner)
     test = tmp_path / "test_hook.py"
     test.write_text(
-        "import os\n\nfrom scripts.vm_acceptance import private_result\n\n\n"
-        "def test_m19_private_checks():\n"  # as test_90: no source line holds the path
-        "    private_result(os.environ['FAKE_RUNNER'], 'admin@vm', 10)\n"
+        "from types import SimpleNamespace\n\n"
+        "import tests.device.vm.test_90_private as t90\n\n\n"
+        "def test_hook(monkeypatch):\n"
+        "    monkeypatch.setattr(t90, 'ensure_installed', lambda vm, a: 'build2')\n"
+        "    t90.test_m19_private_checks(SimpleNamespace(dest='admin@vm'))\n"
     )
     out = tmp_path / "out"
     out.mkdir()
+    env = vm_acceptance.child_env("admin@vm", "mcp-run-20261210-000000", out)
+    env["PYTHONPATH"] = str(vm_acceptance.REPO)
     done = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            str(test),
-            "-p",
-            "no:cacheprovider",
-            "-c",
-            "/dev/null",
-            "--rootdir",
-            str(tmp_path),
-            "--tb=long",
-            f"--junitxml={out / 'junit.xml'}",
-        ],
+        [sys.executable, "-m", "pytest", str(test), "-q", "-p", "no:cacheprovider"]
+        + ["-c", "/dev/null", "--rootdir", str(tmp_path)]
+        + [f"--junitxml={out / 'junit.xml'}"],
         cwd=out,
-        env={
-            **__import__("os").environ,
-            "PYTHONPATH": str(Path(vm_acceptance.REPO)),
-            "FAKE_RUNNER": runner,
-        },
+        env=env,
         capture_output=True,
         text=True,
         timeout=120,
@@ -1153,6 +1145,34 @@ def test_private_result_leaves_no_output_in_a_pytest_traceback(tmp_path):
     for f in out.iterdir():
         text = f.read_text()
         assert marker not in text and "hidden-xk3" not in text, f.name
+
+
+@pytest.mark.parametrize(
+    ("word", "outcome"),
+    [("passed", None), ("failed", AssertionError), ("not run", "skip"), (None, "skip")],
+)
+def test_m19_maps_each_word_of_the_runner(tmp_path, monkeypatch, word, outcome):
+    from types import SimpleNamespace
+
+    from tests.device.vm import test_90_private as t90
+
+    installed = []
+    monkeypatch.setattr(t90, "ensure_installed", lambda vm, a: installed.append(a))
+    if word is None:
+        monkeypatch.delenv("MACOS_APPS_VM_PRIVATE_RUNNER", raising=False)
+    else:
+        runner = fake_runner(tmp_path, f"echo '{word}'")
+        monkeypatch.setenv("MACOS_APPS_VM_PRIVATE_RUNNER", runner)
+    vm = SimpleNamespace(dest="admin@vm")
+    if outcome is None:
+        assert t90.test_m19_private_checks(vm) is None
+    elif outcome == "skip":
+        with pytest.raises(pytest.skip.Exception):
+            t90.test_m19_private_checks(vm)
+    else:
+        with pytest.raises(outcome, match="the private checks failed"):
+            t90.test_m19_private_checks(vm)
+    assert installed == ([] if word is None else [("build2",)])
 
 
 def test_private_result_kills_the_group_on_an_interrupt(tmp_path):
@@ -1190,7 +1210,11 @@ def test_private_result_kills_the_group_on_an_interrupt(tmp_path):
             os.kill(pid, signal.SIGKILL)
 
 
-def test_child_env_drops_python_optimize(monkeypatch):
-    monkeypatch.setenv("PYTHONOPTIMIZE", "1")  # -O would strip every assert
+def test_child_env_drops_what_changes_pytest_or_asserts(monkeypatch):
+    names = ("PYTHONOPTIMIZE", "PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTEST_DEBUG")
+    for name in names:
+        monkeypatch.setenv(name, "1")
+    monkeypatch.setenv("PYTHONPATH", "/kept")
     env = vm_acceptance.child_env("admin@vm", "mcp-run-20261210-000000", Path("/e"))
-    assert "PYTHONOPTIMIZE" not in env
+    assert not [k for k in env if k in names or k.startswith("PYTEST_")]
+    assert env["PYTHONPATH"] == "/kept"

@@ -545,11 +545,18 @@ def pytest_problem(code: int) -> str | None:
     return NO_TEST if code == 5 else f"pytest exited {code}"
 
 
+def _changes_pytest(name: str) -> bool:
+    """An environment variable that changes pytest's output or Python's asserts:
+    `PYTEST_ADDOPTS=--full-trace` would print the frames that hide the private
+    runner's output, and -O strips every assert, so a miss would read passed. The
+    runner sets the pytest options it needs on its own command line."""
+    return name.startswith("PYTEST_") or name == "PYTHONOPTIMIZE"
+
+
 def child_env(dest: str, name: str, evidence: Path) -> dict[str, str]:
     """The environment contract of `tests/device/vm/conftest.py` (plan 04)."""
     share = vm_tart.GUEST_SHARE
-    # -O would strip every assert of the checks: a miss would read passed
-    keep = {k: v for k, v in os.environ.items() if k != "PYTHONOPTIMIZE"}
+    keep = {k: v for k, v in os.environ.items() if not _changes_pytest(k)}
     return {
         **keep,
         "MACOS_APPS_VM": "1",
