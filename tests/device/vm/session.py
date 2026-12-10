@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -297,6 +298,123 @@ async def installed_shim(vm: VmSession, owned: Owned):
     transport = StdioTransport(command="ssh", args=[*opts, vm.dest, shim, "shim"])
     async with Client(transport) as client:
         yield GuardedClient(client, owned)
+
+
+def open_log_count(vm: VmSession) -> int:
+    """The number of lines in the guest open log (0 when it does not exist)."""
+    script = f'cat "$HOME/{OPEN_LOG}" 2>/dev/null | wc -l'
+    return int(vm.must("sh", "-c", script, timeout=30) or 0)
+
+
+def wait_open_line(vm: VmSession, before: int, bound: int = 90):
+    """The last open log line once the log has more than `before` lines; None when
+    no new line comes within the bound (the open did not reach the browser call)."""
+    end = time.monotonic() + bound
+    while time.monotonic() < end:
+        if open_log_count(vm) > before:
+            # the open's process ends right after its line: a next open at once
+            # could reach that process and be a reopen
+            time.sleep(3)
+            return open_log_last(vm)
+        time.sleep(1)
+    return None
+
+
+# One guest read per poll of an open: the daemon pid, an alert process of the app
+# (`deploy._wait_notice` or `_alert`), and the build the identity route serves. The
+# bracket keeps pgrep from matching the shell that runs this script.
+_LOOK = (
+    f'launchctl print "gui/$(id -u)/{vm_tart.BUNDLE_ID}" 2>/dev/null'
+    " | /usr/bin/grep -E '^[[:space:]]*pid = ';"
+    " pgrep -f 'display aler[t]' >/dev/null && echo alert;"
+    f' /usr/bin/curl -s -m 2 --unix-socket "$HOME/{vm_tart.REMOTE_SOCKET}"'
+    " http://localhost/identity; echo"
+)
+
+
+def look(vm: VmSession) -> tuple[int | None, bool, str]:
+    """(daemon pid or None, an alert shows, the build served or "")."""
+    out = vm.sh("sh", "-c", _LOOK, timeout=30).stdout or ""
+    pid = re.search(r"^\s*pid = (\d+)", out, re.M)
+    build = re.search(r'"build"\s*:\s*"([^"]*)"', out)
+    alert = re.search(r"^alert$", out, re.M) is not None
+    return (int(pid[1]) if pid else None), alert, (build[1] if build else "")
+
+
+@dataclass
+class OpenWatch:
+    """What the host saw from an open until the wanted build served (D-41)."""
+
+    pids: list[int]  # distinct daemon pids, the old one first
+    start_s: float | None = None  # seconds from the open to the wanted build
+    alert_seen: bool = False
+    alert_ended: bool = False
+    sample_pid: int | None = None  # the pid that `sample` read (M12)
+
+
+def watch_open(
+    vm: VmSession,
+    want: str,
+    t0: float,
+    old_pid: int | None,
+    label: str,
+    sample_to: str | None = None,
+) -> OpenWatch:
+    """Poll every 0.5 s from the open (`t0`, monotonic) until `want` serves, at most
+    UPGRADE_WAIT_S; then until the alert ends, at most 30 s more. A screenshot is
+    taken at the first sight of the alert. With `sample_to` (a guest path), a start
+    later than 30 s gets one `sample` of the new pid (D-43), in a host thread."""
+    w = OpenWatch(pids=[old_pid] if old_pid else [])
+    sampler: threading.Thread | None = None
+    end = t0 + UPGRADE_WAIT_S
+    while time.monotonic() < end:
+        pid, alert, build = look(vm)
+        now = time.monotonic()
+        if pid and pid not in w.pids:
+            w.pids.append(pid)
+        if alert and not w.alert_seen:
+            w.alert_seen = True
+            shot(vm, f"{label}-alert")
+        elif w.alert_seen and not alert:
+            w.alert_ended = True
+        if w.start_s is None and build == want:
+            w.start_s = round(now - t0, 1)
+            end = min(end, now + 30)  # the alert ends right after the answer
+        new = pid is not None and pid != old_pid
+        late = now - t0 > 30
+        if sample_to and sampler is None and w.start_s is None and late and new:
+            w.sample_pid = pid
+            argv = ("sudo", "-n", "sample", str(pid), "10", "-file", sample_to)
+            sampler = threading.Thread(target=_quiet, args=(vm, argv), daemon=True)
+            sampler.start()
+        if w.start_s is not None and (w.alert_ended or not w.alert_seen):
+            break
+        time.sleep(0.5)
+    if sampler is not None:
+        sampler.join(200)
+    return w
+
+
+def _quiet(vm: VmSession, argv: tuple[str, ...]) -> None:
+    """A guest command whose result the caller reads from the file it writes."""
+    with contextlib.suppress(HarnessError):
+        vm.sh(*argv, timeout=180)  # symbols take long on a loaded host
+
+
+def shot(vm: VmSession, label: str) -> str:
+    """A screenshot under `screens/`, noted in `screens/index.txt`. A page key in the
+    Safari URL withholds it: that is a note, not a failure of the open (D-54)."""
+    (vm.evidence / "screens").mkdir(parents=True, exist_ok=True)
+    path = screenshot(vm, f"screens/{label}")
+    note = "screenshot withheld: page key in the URL" if path is None else path.name
+    with (vm.evidence / "screens/index.txt").open("a") as f:
+        f.write(f"{label}: {note}\n")
+    return note
+
+
+def guest_now(vm: VmSession, fmt: str = "%Y-%m-%d %H:%M:%S") -> str:
+    """The guest clock (local time): `log show --start` and `audit(since=)` read it."""
+    return vm.must("date", f"+{fmt}", timeout=30)
 
 
 def open_log_last(vm: VmSession) -> tuple[bool, str] | None:
