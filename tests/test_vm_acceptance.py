@@ -1036,3 +1036,120 @@ def test_main_require_private_needs_an_m19_result(fake_run, monkeypatch, tmp_pat
     fake_run["junit"] = suite(case("test_m10_x"), case("test_m19_private_checks"))
     fake_run["evidence"] = tmp_path / "ev2"
     assert vm_acceptance.main(argv(fake_run, *more)) == 0
+
+
+def fake_runner(folder: Path, body: str) -> str:
+    """A test runner of the private checks: a shell script in a temporary folder."""
+    folder.mkdir(parents=True, exist_ok=True)
+    runner = folder / "runner"
+    runner.write_text("#!/bin/sh\n" + body + "\n")
+    runner.chmod(0o755)
+    return str(runner)
+
+
+@pytest.mark.parametrize(
+    ("body", "word"),
+    [
+        ("echo passed", "passed"),
+        ("echo failed; exit 0", "failed"),
+        ("echo 'not run'", "not run"),
+    ],
+)
+def test_private_result_reads_the_word_of_a_clean_exit(tmp_path, body, word):
+    assert (
+        vm_acceptance.private_result(fake_runner(tmp_path, body), "a@vm.test", 10)
+        == word
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "echo passed; exit 1",  # a non-zero exit
+        'echo passed; kill -9 "$$"',  # a signal
+        "printf 'pass\\377ed'",  # bytes that are not UTF-8
+        "echo passed; echo extra",
+    ],
+)
+def test_private_result_refuses_any_other_end(tmp_path, body):
+    with pytest.raises(vm_tart.HarnessError) as caught:
+        vm_acceptance.private_result(fake_runner(tmp_path, body), "a@vm.test", 10)
+    assert str(caught.value) == "the private runner gave no valid word"
+
+
+def test_private_result_refuses_a_runner_that_does_not_start(tmp_path):
+    runner = fake_runner(tmp_path, "echo passed")
+    Path(runner).write_text("#!/nonexistent/sh\necho passed\n")
+    with pytest.raises(vm_tart.HarnessError, match="^the private runner gave no"):
+        vm_acceptance.private_result(runner, "a@vm.test", 10)
+
+
+def test_private_result_kills_the_group_at_the_bound(tmp_path):
+    import os
+    import time
+
+    pid_file = tmp_path / "grandchild.pid"
+    body = f"sleep 60 & echo $! > {pid_file}; echo passed"  # the child keeps stdout
+    start = time.monotonic()
+    with pytest.raises(vm_tart.HarnessError, match="no valid word"):
+        vm_acceptance.private_result(fake_runner(tmp_path / "r", body), "a@vm.test", 2)
+    assert time.monotonic() - start < 10
+    grandchild = int(pid_file.read_text())
+    end = time.monotonic() + 5
+    while time.monotonic() < end:  # launchd reaps it after the kill
+        try:
+            os.kill(grandchild, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail("the runner's child outlived the bound")
+
+
+def test_private_result_leaves_no_output_in_a_pytest_traceback(tmp_path):
+    """A real pytest run with --tb=long and JUnit: the runner's output and its path
+    are in no file (D-51)."""
+    import subprocess
+    import sys
+
+    marker = "ZQ7-RUNNER-OUTPUT"
+    runner = fake_runner(tmp_path / "hidden-xk3", f"echo {marker}; echo '{marker}' >&2")
+    test = tmp_path / "test_hook.py"
+    test.write_text(
+        "import os\n\nfrom scripts.vm_acceptance import private_result\n\n\n"
+        "def test_m19_private_checks():\n"  # as test_90: no source line holds the path
+        "    private_result(os.environ['FAKE_RUNNER'], 'a@vm.test', 10)\n"
+    )
+    out = tmp_path / "out"
+    out.mkdir()
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            str(test),
+            "-p",
+            "no:cacheprovider",
+            "-c",
+            "/dev/null",
+            "--rootdir",
+            str(tmp_path),
+            "--tb=long",
+            f"--junitxml={out / 'junit.xml'}",
+        ],
+        cwd=out,
+        env={
+            **__import__("os").environ,
+            "PYTHONPATH": str(Path(vm_acceptance.REPO)),
+            "FAKE_RUNNER": runner,
+        },
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    (out / "pytest.log").write_text(done.stdout + done.stderr)
+    junit = (out / "junit.xml").read_text()
+    assert "HarnessError: the private runner gave no valid word" in junit
+    for f in out.iterdir():
+        text = f.read_text()
+        assert marker not in text and "hidden-xk3" not in text, f.name

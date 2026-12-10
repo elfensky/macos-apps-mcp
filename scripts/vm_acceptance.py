@@ -64,6 +64,7 @@ TAIL = ("build1", "build2", "started", "ended")
 HARNESS_LINE = re.compile(r"^harness: (ok|error: .+)$")
 PRIVATE_VAR = "MACOS_APPS_VM_PRIVATE_RUNNER"
 PRIVATE_WORDS = ("passed", "failed", "not run")
+PRIVATE_BOUND_S = 1800
 NO_WORD = "the private runner gave no valid word"
 NO_PRIVATE_BUILD = "the private checks are required and no private build 2 was given"
 NO_RUNNER = "the private checks are required and the private runner is not set"
@@ -233,10 +234,49 @@ def now_text() -> str:
 def private_word(text: str) -> str:
     """The one word of the private runner's stdout (D-51). Any other output is a
     harness error whose text is constant: no private text reaches the record."""
+    __tracebackhide__ = True  # pytest prints no frame whose argument is the output
     word = text.strip()
     if word not in PRIVATE_WORDS:
-        raise HarnessError(NO_WORD)
+        raise HarnessError(NO_WORD) from None
     return word
+
+
+def _private_stdout(runner: str, dest: str, bound: float) -> str | None:
+    """The runner's stdout when it exited 0 within the bound; else None. It never
+    raises, so no traceback holds a frame of it. The runner runs in its own process
+    group, killed whole at the bound: a child that keeps stdout open ends with it."""
+    try:
+        child = subprocess.Popen(
+            [runner, dest],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,  # it may hold private text: never read
+            start_new_session=True,
+        )
+    except Exception:  # its text names the runner path
+        return None
+    try:
+        out, _ = child.communicate(timeout=bound)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):  # the leader is not reaped yet: its group
+            os.killpg(child.pid, signal.SIGKILL)
+        child.stdout.close()
+        child.wait()
+        return None
+    if child.returncode != 0:  # a non-zero exit or a signal: no result
+        return None
+    return out.decode("utf-8", errors="replace")
+
+
+def private_result(runner: str, dest: str, bound: float = PRIVATE_BOUND_S) -> str:
+    """Run the private runner against the clone and return its word (D-51). A failed
+    start, a non-zero exit, a signal, the bound or any other output is the constant
+    HarnessError; pytest prints no frame that holds the runner path or its output."""
+    __tracebackhide__ = True
+    out = _private_stdout(runner, dest, bound)
+    if out is None:
+        raise HarnessError(NO_WORD)
+    return private_word(out)
 
 
 def private_runner(env) -> str | None:
