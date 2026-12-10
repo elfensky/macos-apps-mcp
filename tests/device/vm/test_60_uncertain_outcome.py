@@ -40,8 +40,13 @@ ENDED = "daemon connection ended without a result"
 RISK = "MAY HAVE COMPLETED"
 CONNECT_S = 2.0  # a refused connect answers in about 0.1 s; a longer call was in flight
 # A unix-socket connect that found no listener (ECONNREFUSED) or no socket file
-# (ENOENT): the call never reached a daemon.
-REFUSED = ("[Errno 61]", "[Errno 2]")
+# (ENOENT): the call never reached a daemon. The whole error is the shim's text of
+# the connect error, nothing more: a tool error of the daemon can hold `[Errno 2]`
+# too, but always with more after it (the path).
+REFUSED = tuple(
+    f"Error calling tool '{TOOL}': {why}"
+    for why in ("[Errno 61] Connection refused", "[Errno 2] No such file or directory")
+)
 
 
 def m11_reading(error: str, ran: float, returned: list[tuple[float, float]], t0: float):
@@ -61,7 +66,7 @@ def m11_reading(error: str, ran: float, returned: list[tuple[float, float]], t0:
         return None
     if ran > CONNECT_S:
         return "failed: the call in flight ended without the uncertain-outcome text"
-    if not any(code in error for code in REFUSED):
+    if error.strip() not in REFUSED:
         return "failed: the call reached the daemon and ended without that text"
     if returned and returned[-1][1] > t0:
         ran = returned[-1][0]
