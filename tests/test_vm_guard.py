@@ -371,6 +371,55 @@ def test_policy_lines_pass_an_interrupt_on():
         policy_lines(SimpleNamespace(sh=sh), "2026-12-10 10:00:00")
 
 
+@pytest.mark.parametrize(
+    "result, text, why",
+    [
+        (
+            subprocess.CompletedProcess([], 0, "Call graph:\n", ""),
+            "Call graph:\n",
+            None,
+        ),
+        (
+            subprocess.CompletedProcess([], 1, "", ""),
+            None,
+            "cat of the sample exited 1",
+        ),
+        (
+            HarnessError("ssh did not finish in 60 s"),
+            None,
+            "cat of the sample: ssh did not finish in 60 s",
+        ),
+    ],
+)
+def test_m12_read_of_the_sample_never_raises_for_m10(result, text, why):
+    from types import SimpleNamespace
+
+    from tests.device.vm.test_10_upgrade_open import m12_read
+
+    def sh(*cmd, timeout=120):
+        assert cmd == ("cat", "/g/s.txt") and timeout == 60
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    got = m12_read(
+        SimpleNamespace(sh=sh), "cat of the sample", "cat", "/g/s.txt", timeout=60
+    )
+    assert got == (text, why)
+
+
+def test_m12_read_passes_an_interrupt_on():
+    from types import SimpleNamespace
+
+    from tests.device.vm.test_10_upgrade_open import m12_read
+
+    def sh(*cmd, timeout=120):
+        raise vm_tart.Interrupted("interrupted")
+
+    with pytest.raises(vm_tart.Interrupted):
+        m12_read(SimpleNamespace(sh=sh), "cat of the sample", "cat", "/g", timeout=60)
+
+
 def test_m12_reads_a_failed_log_show_as_a_harness_error(tmp_path):
     from types import SimpleNamespace
 
@@ -379,7 +428,7 @@ def test_m12_reads_a_failed_log_show_as_a_harness_error(tmp_path):
     state = {"start_s": 40.0, "sampled": True, "late_polls": 5}
     vm = SimpleNamespace(evidence=tmp_path, state={"m12": state})
     (tmp_path / "m12-sample.txt").write_text("Call graph:\n  _start\n")
-    state["policy_error"] = "log show exited 1"
+    state["read_error"] = "log show exited 1"
     with pytest.raises(HarnessError, match="log show exited 1"):
         test_m12_start_delay_evidence(vm)
 

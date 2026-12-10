@@ -67,23 +67,30 @@ def m12_skip(start_s: float, sampled: bool, late_polls: int) -> str | None:
     )
 
 
-def policy_lines(vm, since: str) -> tuple[str | None, str | None]:
-    """(the syspolicyd and amfid lines since the open, None) or (None, why not). M12
-    reads them; M10 does not depend on them, so a failed or slow read is no error
-    here (an interrupt still ends the run)."""
+def m12_read(vm, label: str, *cmd: str, timeout: int) -> tuple[str | None, str | None]:
+    """(stdout, None) or (None, why not) of a guest read that only M12 needs. M10
+    does not depend on it, so a failed or slow read is no error here (an interrupt
+    still ends the run); M12 turns the reason into its harness error."""
     try:
-        done = vm.sh(
-            *("/usr/bin/log", "show", "--start", since, "--style", "compact"),
-            *("--predicate", 'process == "syspolicyd" OR process == "amfid"'),
-            timeout=170,
-        )
+        done = vm.sh(*cmd, timeout=timeout)
     except Interrupted:
         raise
     except HarnessError as exc:  # the bound expired, or ssh failed
-        return None, f"log show: {exc}"
+        return None, f"{label}: {exc}"
     if done.returncode != 0:
-        return None, f"log show exited {done.returncode}"
+        return None, f"{label} exited {done.returncode}"
     return done.stdout or "", None
+
+
+def policy_lines(vm, since: str) -> tuple[str | None, str | None]:
+    """The syspolicyd and amfid lines since the open (D-43), through `m12_read`."""
+    return m12_read(
+        vm,
+        "log show",
+        *("/usr/bin/log", "show", "--start", since, "--style", "compact"),
+        *("--predicate", 'process == "syspolicyd" OR process == "amfid"'),
+        timeout=170,
+    )
 
 
 def test_m10_upgrade_open_restarts_the_daemon_once(vm):
@@ -118,11 +125,16 @@ def test_m10_upgrade_open_restarts_the_daemon_once(vm):
     if w.start_s is not None and w.start_s > SLOW_START_S:
         # D-43: the policy lines of the start, after the answer
         policy, why = policy_lines(vm, since)
-        if why:  # M12 reads it; M10 does not depend on it
-            m12["policy_error"] = why
-        else:
+        if policy is not None:
             (vm.evidence / "m12-policy.txt").write_text(policy)
-        text = vm.sh("cat", sample, timeout=60).stdout if w.sample_pid else ""
+        text = ""
+        if w.sample_pid:
+            text, why_sample = m12_read(
+                vm, "cat of the sample", "cat", sample, timeout=60
+            )
+            why = why or why_sample
+        if why:  # M12 reads it; M10 does not depend on it
+            m12["read_error"] = why
         (vm.evidence / "m12-sample.txt").write_text(text or "")
 
     assert w.start_s is not None, f"build 1 did not serve within 300 s: pids {w.pids}"
@@ -151,8 +163,8 @@ def test_m12_start_delay_evidence(vm):
     why = m12_skip(state["start_s"], state["sampled"], state["late_polls"])
     if why:
         pytest.skip(why)
-    if state.get("policy_error"):
-        raise HarnessError(state["policy_error"])  # never an `unclear` from no read
+    if state.get("read_error"):
+        raise HarnessError(state["read_error"])  # never an `unclear` from no read
     sample = vm.evidence / "m12-sample.txt"
     if not sample.is_file() or sample.stat().st_size == 0:
         raise HarnessError("sample ran and wrote nothing")  # a tool fault, not the app
