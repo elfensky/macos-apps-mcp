@@ -59,6 +59,11 @@ class HarnessError(Exception):
     """A broken VM, grant or fixture (D-06). Never the result of a check."""
 
 
+class Interrupted(HarnessError):
+    """A signal ended the run (`vm_acceptance.on_signal`): no wait loop may read it
+    as one missed try."""
+
+
 # --- pure rules ----------------------------------------------------------------------
 
 
@@ -199,6 +204,8 @@ def _answers(argv: list[str], timeout: int) -> bool:
     end of the wait (a booting guest can hold an ssh handshake, 2026-12-10)."""
     try:
         return _run(argv, timeout).returncode == 0
+    except Interrupted:
+        raise
     except HarnessError:
         return False
 

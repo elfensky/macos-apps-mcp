@@ -93,8 +93,9 @@ def test_results_harness_reason_passes_public_line():
     ],
 )
 def test_results_skips(message, value):
-    lines, harness = vm_acceptance.results(suite(case("test_m12_x", skipped(message))))
-    assert harness is None
+    text = suite(case("test_m10_x"), case("test_m12_x", skipped(message)))
+    lines, harness = vm_acceptance.results(text)
+    assert harness is None  # m10 ran: a skip of m12 is only its own line
     assert lines["m12"] == value
 
 
@@ -801,3 +802,98 @@ def test_make_build2_verifies_the_re_signed_copy(tmp_path, monkeypatch):
     fake_host(monkeypatch, fail=("--verify",))
     with pytest.raises(vm_tart.HarnessError, match="build 2 fails codesign"):
         vm_acceptance.make_build2(app, dest2, "id", now)
+
+
+def test_results_only_skipped_key_cases_are_no_acceptance_run():
+    text = suite(
+        case("test_harness_smoke"),
+        case("test_m10_open_finder", skipped("not available: no Finder")),
+        case("test_m11_uncertain_outcome", skipped("not exercised: graceful stop")),
+    )
+    lines, harness = vm_acceptance.results(text)
+    assert harness == "no key test ran"
+    ran = suite(case("test_m10_open_finder", failure("AssertionError: no line")))
+    assert vm_acceptance.results(ran)[1] is None  # a failed key test ran
+
+
+def test_answers_reads_a_miss_but_never_an_interrupt(monkeypatch):
+    def miss(argv, timeout=120, env=None):
+        raise vm_tart.HarnessError("ssh did not finish in 15 s")
+
+    monkeypatch.setattr(vm_tart, "_run", miss)
+    assert vm_tart._answers(["ssh"], 15) is False
+
+    def stop(argv, timeout=120, env=None):
+        raise vm_tart.Interrupted("interrupted")
+
+    monkeypatch.setattr(vm_tart, "_run", stop)
+    with pytest.raises(vm_tart.Interrupted):
+        vm_tart._answers(["ssh"], 15)
+
+
+def test_main_interrupt_in_a_wait_keeps_the_clone_and_runs_no_pytest(
+    fake_run, monkeypatch
+):
+    import signal
+    import subprocess
+
+    tries = []
+
+    def run(argv, timeout=120, env=None):  # the signal lands in the first ssh try
+        tries.append(argv)
+        if len(tries) == 1:
+            vm_acceptance.on_signal(signal.SIGTERM, None)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def up(name, share, need_manifest=True):
+        vm_tart._wait_ssh("admin@vm", 60)
+        return "admin@vm"
+
+    monkeypatch.setattr(vm_tart, "_run", run)
+    monkeypatch.setattr(vm_tart, "up", up)
+    monkeypatch.setattr(vm_tart.time, "sleep", lambda s: None)
+    assert vm_acceptance.main(argv(fake_run)) == 2
+    assert fake_run["pytest"] == [] and fake_run["down"] == [True]
+    out = (fake_run["evidence"] / "vm-results.md").read_text()
+    assert out.endswith("harness: error: interrupted\n")
+
+
+def test_main_failed_down_with_an_os_error(fake_run, monkeypatch, capsys):
+    def down(name, keep=False):
+        raise OSError("no tart")
+
+    monkeypatch.setattr(vm_tart, "down", down)
+    assert vm_acceptance.main(argv(fake_run)) == 2
+    out = capsys.readouterr().out.splitlines()
+    assert out[-1] == "harness: error: the clone was not cleaned up: OSError"
+
+
+def test_main_stdout_error_after_the_record_keeps_the_label(
+    fake_run, monkeypatch, capsys
+):
+    import builtins
+
+    real = builtins.print
+
+    def print_(*args, **kw):
+        if str(args[0]).startswith("record:"):
+            raise BrokenPipeError("stdout closed")
+        real(*args, **kw)
+
+    monkeypatch.setattr(builtins, "print", print_)
+    assert vm_acceptance.main(argv(fake_run)) == 0
+    out = (fake_run["evidence"] / "vm-results.md").read_text()
+    assert out.endswith("harness: ok\n")
+    assert capsys.readouterr().out.splitlines()[-1] == "harness: ok"
+
+
+def test_main_closed_stdout_keeps_the_exit_code(fake_run, monkeypatch):
+    import builtins
+
+    def print_(*args, **kw):
+        raise BrokenPipeError("stdout closed")
+
+    monkeypatch.setattr(builtins, "print", print_)
+    assert vm_acceptance.main(argv(fake_run)) == 0  # the record is the result
+    out = (fake_run["evidence"] / "vm-results.md").read_text()
+    assert out.endswith("harness: ok\n")
