@@ -58,7 +58,8 @@ uv run ruff check . && uv run ruff format --check .
 ```
 
 Then run the [VM acceptance](#vm-acceptance-before-a-release) on the signed build of that tree.
-The release PR waits for its record.
+The release PR waits for its record. The release PR body names the gate result only, and never
+copies a line of the record about the private checks.
 
 **3. Merge to main and tag.** The release cut is a PR `develop` → `main`, merged with a merge
 commit: the merge commit *is* the release marker, and the tag points at it. The `main` ruleset
@@ -124,6 +125,9 @@ uv run python scripts/vm_acceptance.py --build1 <app> [--build2 <app>] \
   then makes build 2 as a re-signed copy of build 1 with a new build stamp.
 - `MACOS_APPS_VM_PRIVATE_RUNNER` names the runner of the private checks. Its location stays out of
   this file. When it is unset, `m19` reads `not run`.
+- For a release that holds no private fix, leave `MACOS_APPS_VM_PRIVATE_RUNNER` unset. The result
+  of the private checks on a public build can tell that a fix is missing, and the record must not
+  hold it.
 - Whenever the release merges a private fix, pass `--build2 <the private build> --require-private`.
   A missing private build, an unset runner, or a run with no private result then ends in a
   harness error, never in `m19: not run`.
@@ -143,11 +147,13 @@ The gate rule. The release may go ahead only when all of these hold:
   - `open-spotlight` may read `not available: ...`.
   - `m12` may read `not available: the start took <n> s`.
   - `m16` may read `not exercised`.
-  - `m19` may read `not run` when the release holds no private fix.
+  - `m19` may read `not run` when the release holds no private fix (the runner variable unset).
 - Any other value blocks the release: a `failed:` line, a `not run` line, and `not exercised` or
   `not available` on any other key (for example `m11: not exercised`).
 - A release that merges a private fix runs with `--build2 <the private build> --require-private`.
   Its `m19` must read `passed`: a private check that did not run ends the run in a harness error.
+- The release PR body states the gate result only (passed or blocked). It never copies the `m19`
+  line or any other detail of the private checks.
 
 A run with `--select` is a partial run for development: its record always ends in a harness error,
 so it never passes the gate.
