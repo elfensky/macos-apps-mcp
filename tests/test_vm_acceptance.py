@@ -1,5 +1,6 @@
 """The acceptance runner of the VM harness: the JUnit mapping, the record, grammar."""
 
+import contextlib
 import re
 from pathlib import Path
 
@@ -897,3 +898,141 @@ def test_main_closed_stdout_keeps_the_exit_code(fake_run, monkeypatch):
     assert vm_acceptance.main(argv(fake_run)) == 0  # the record is the result
     out = (fake_run["evidence"] / "vm-results.md").read_text()
     assert out.endswith("harness: ok\n")
+
+
+def test_main_closed_stdout_pipe_keeps_the_exit_code(tmp_path):
+    """A real closed pipe: print is buffered there, so without a flush in the guarded
+    block the error comes at the exit flush and Python exits 120."""
+    import os
+    import subprocess
+    import sys
+
+    read, write = os.pipe()
+    os.close(read)  # the reader ended before the runner wrote a line
+    script = Path(vm_acceptance.__file__)
+    bad = ["--build1", str(tmp_path / "none.app"), "--evidence", str(tmp_path / "ev")]
+    try:
+        done = subprocess.run(
+            [sys.executable, str(script), *bad],
+            stdout=write,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=60,
+        )
+    finally:
+        os.close(write)
+    assert done.returncode == 2, done.stderr  # build 1 is not an app bundle
+    assert "BrokenPipeError" not in done.stderr
+
+
+def test_main_swallowed_interrupt_keeps_the_clone(fake_run, monkeypatch):
+    import signal
+
+    def grants(dest):  # a step that swallowed the Interrupted of a signal
+        with contextlib.suppress(vm_tart.HarnessError):
+            vm_acceptance.on_signal(signal.SIGTERM, None)
+
+    monkeypatch.setattr(vm_acceptance, "grants_check", grants)
+    assert vm_acceptance.main(argv(fake_run)) == 2
+    assert fake_run["down"] == [True]  # the interrupt keeps the clone
+    out = (fake_run["evidence"] / "vm-results.md").read_text()
+    assert out.endswith("harness: error: interrupted\n")
+
+
+@pytest.mark.parametrize(
+    ("text", "word"),
+    [("passed\n", "passed"), (" failed ", "failed"), ("not run", "not run")],
+)
+def test_private_word(text, word):
+    assert vm_acceptance.private_word(text) == word
+
+
+@pytest.mark.parametrize("text", ["", "ok", "passed\nextra", "PASSED", "not  run"])
+def test_private_word_refuses_any_other_output(text):
+    with pytest.raises(vm_tart.HarnessError) as caught:
+        vm_acceptance.private_word(text)
+    assert str(caught.value) == "the private runner gave no valid word"
+
+
+def test_results_m19_from_the_hook():
+    unset = skipped("the private runner is not set")
+    lines, harness = vm_acceptance.results(
+        suite(case("test_m10_x"), case("test_m19_private_checks", unset))
+    )
+    assert (lines["m19"], harness) == ("not run", None)
+    failed = failure("AssertionError: the private checks failed&#10;assert x")
+    lines, _ = vm_acceptance.results(
+        suite(case("test_m10_x"), case("test_m19_private_checks", failed))
+    )
+    assert lines["m19"] == "failed: the private checks failed"
+
+
+def test_private_problem(tmp_path):
+    runner = tmp_path / "runner"
+    runner.write_text("#!/bin/sh\necho not run\n")
+    runner.chmod(0o644)
+    var = "MACOS_APPS_VM_PRIVATE_RUNNER"
+    no_build2 = "the private checks are required and no private build 2 was given"
+    no_runner = "the private checks are required and the private runner is not set"
+    b2 = Path("/b2.app")
+    assert vm_acceptance.private_problem({}, False, None) is None
+    assert vm_acceptance.private_problem({var: str(runner)}, True, None) == no_build2
+    for env in ({}, {var: ""}, {var: str(runner)}, {var: str(tmp_path / "no")}):
+        assert vm_acceptance.private_problem(env, True, b2) == no_runner
+    assert vm_acceptance.private_problem({var: str(tmp_path)}, True, b2) == no_runner
+    runner.chmod(0o755)
+    assert vm_acceptance.private_problem({var: str(runner)}, True, b2) is None
+
+
+@pytest.mark.parametrize(
+    ("lines", "problem"),
+    [
+        ({"m19": "passed"}, None),
+        ({"m19": "failed: the private checks failed"}, None),
+        ({"m19": "not run"}, "the private checks were required and did not run"),
+        ({"m19": "not exercised"}, "the private checks were required and did not run"),
+        ({}, "the private checks were required and did not run"),
+    ],
+)
+def test_required_m19(lines, problem):
+    assert vm_acceptance.required_m19(lines) == problem
+
+
+@pytest.mark.parametrize(
+    ("extra", "line"),
+    [
+        ((), "the private checks are required and no private build 2 was given"),
+        (
+            ("--build2", "/b2.app"),
+            "the private checks are required and the private runner is not set",
+        ),
+    ],
+)
+def test_main_require_private_refuses_before_any_clone(
+    fake_run, monkeypatch, capsys, extra, line
+):
+    monkeypatch.delenv("MACOS_APPS_VM_PRIVATE_RUNNER", raising=False)
+    assert vm_acceptance.main(argv(fake_run, "--require-private", *extra)) == 2
+    assert fake_run["up"] == []
+    assert capsys.readouterr().out.splitlines()[-1] == f"harness: error: {line}"
+
+
+def test_main_require_private_needs_an_m19_result(fake_run, monkeypatch, tmp_path):
+    runner = tmp_path / "runner"
+    runner.write_text("#!/bin/sh\n")
+    runner.chmod(0o755)
+    monkeypatch.setenv("MACOS_APPS_VM_PRIVATE_RUNNER", str(runner))
+    more = ("--build2", "/b2.app", "--require-private")
+    fake_run["junit"] = suite(
+        case("test_m10_x"),
+        case("test_m19_private_checks", skipped("the private runner is not set")),
+    )
+    assert vm_acceptance.main(argv(fake_run, *more)) == 2
+    out = (fake_run["evidence"] / "vm-results.md").read_text()
+    assert out.endswith(
+        "harness: error: the private checks were required and did not run\n"
+    )
+    assert "m10: not run" in out  # under a harness error no key reads passed
+    fake_run["junit"] = suite(case("test_m10_x"), case("test_m19_private_checks"))
+    fake_run["evidence"] = tmp_path / "ev2"
+    assert vm_acceptance.main(argv(fake_run, *more)) == 0

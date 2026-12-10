@@ -20,6 +20,10 @@ With no `--build2` the run makes build 2 as a re-signed copy of build 1 with a n
 build stamp. `--select EXPR` passes `-k EXPR` to pytest for the dev loop and ends the
 record `harness: error: partial run (--select)`, so a partial run never reads as a
 gate pass. `--results-from` prints the mapped lines of a JUnit file and touches no VM.
+
+The private checks (D-51, D-61): `MACOS_APPS_VM_PRIVATE_RUNNER` names their runner,
+which test_90 calls with the ssh destination; it prints one word. `--require-private`
+refuses a run with no `--build2` or no runner, and a run whose `m19` did not run.
 """
 
 from __future__ import annotations
@@ -58,6 +62,12 @@ KEY_LINE = re.compile(
 )
 TAIL = ("build1", "build2", "started", "ended")
 HARNESS_LINE = re.compile(r"^harness: (ok|error: .+)$")
+PRIVATE_VAR = "MACOS_APPS_VM_PRIVATE_RUNNER"
+PRIVATE_WORDS = ("passed", "failed", "not run")
+NO_WORD = "the private runner gave no valid word"
+NO_PRIVATE_BUILD = "the private checks are required and no private build 2 was given"
+NO_RUNNER = "the private checks are required and the private runner is not set"
+PRIVATE_NOT_RUN = "the private checks were required and did not run"
 
 
 # --- the record (pure) ---------------------------------------------------------------
@@ -215,6 +225,40 @@ def exit_code(lines: dict[str, str], harness: str | None) -> int:
 
 def now_text() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# --- the private checks (pure) -------------------------------------------------------
+
+
+def private_word(text: str) -> str:
+    """The one word of the private runner's stdout (D-51). Any other output is a
+    harness error whose text is constant: no private text reaches the record."""
+    word = text.strip()
+    if word not in PRIVATE_WORDS:
+        raise HarnessError(NO_WORD)
+    return word
+
+
+def private_runner(env) -> str | None:
+    """The private runner that the environment names, when it is an executable file."""
+    path = env.get(PRIVATE_VAR) or ""
+    return path if os.path.isfile(path) and os.access(path, os.X_OK) else None
+
+
+def private_problem(env, require: bool, build2) -> str | None:
+    """With `--require-private`: the private build and the private runner are given."""
+    if not require:
+        return None
+    if not build2:
+        return NO_PRIVATE_BUILD
+    return None if private_runner(env) else NO_RUNNER
+
+
+def required_m19(lines: dict[str, str]) -> str | None:
+    """With `--require-private`: the private checks gave a result, passed or failed."""
+    value = lines.get("m19", "")
+    ran = value == "passed" or value.startswith("failed: ")
+    return None if ran else PRIVATE_NOT_RUN
 
 
 # --- the preflight (pure) ------------------------------------------------------------
@@ -482,7 +526,8 @@ def run(args: argparse.Namespace) -> int:
     name: str | None = None
     record: Path | None = None
     try:
-        problem = evidence_problem(evidence)  # before anything is written
+        problem = private_problem(os.environ, args.require_private, args.build2)
+        problem = problem or evidence_problem(evidence)  # before anything is written
         if problem:
             raise HarnessError(problem)
         b1 = read_build(Path(args.build1), "build 1")
@@ -524,6 +569,8 @@ def run(args: argparse.Namespace) -> int:
         junit, code = run_pytest(evidence, env, args.select)
         lines, harness = results(junit)
         harness = harness or pytest_problem(code)
+        if args.require_private:
+            harness = harness or required_m19(lines)
         if args.select and harness is None:
             harness = PARTIAL
     except HarnessError as exc:
@@ -547,19 +594,29 @@ def run(args: argparse.Namespace) -> int:
             except OSError as exc:
                 harness = harness or f"the record was not written: {type(exc).__name__}"
             else:  # a stdout error is not a record error
-                with contextlib.suppress(OSError):
-                    print(f"record: {record}")  # operator output, never recorded
-        with contextlib.suppress(OSError):
-            print(harness_line(harness))
+                say(f"record: {record}")  # operator output, never recorded
+        say(harness_line(harness))
     return exit_code(settle(lines, harness), harness)
+
+
+def say(text: str) -> None:
+    """Operator output; a closed stdout changes no exit code. The flush raises here,
+    not at exit, where Python would exit 120; stdout then goes to /dev/null so the
+    exit flush of the kept buffer finds no error."""
+    try:
+        print(text, flush=True)
+    except OSError:
+        if sys.stdout is sys.__stdout__:  # never the stream of a test's capture
+            with contextlib.suppress(OSError):
+                os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
 
 
 def results_from(path: Path) -> int:
     """Print the mapped lines of a JUnit file; no VM is touched."""
     lines, harness = results(path.read_text() if path.is_file() else "")
     for key in KEYS:
-        print(f"{key}: {lines[key]}")
-    print(harness_line(harness))
+        say(f"{key}: {lines[key]}")
+    say(harness_line(harness))
     return exit_code(lines, harness)
 
 
@@ -571,6 +628,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--keep", action="store_true", help="keep the clone at the end")
     ap.add_argument("--select", help="pass -k EXPR to pytest (a partial run)")
     ap.add_argument("--results-from", type=Path, help="map a JUnit file, no VM")
+    ap.add_argument(
+        "--require-private",
+        action="store_true",
+        help="the release merges a private fix: m19 must read passed or failed",
+    )
     args = ap.parse_args(argv)
     if args.results_from:
         return results_from(args.results_from)
