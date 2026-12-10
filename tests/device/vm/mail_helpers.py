@@ -81,12 +81,15 @@ def wait_and_read_drafts(vm, token: str, t_return: float | None, seconds: float)
     return int(probe(vm, "drafts-since", token, "Re:")["new"])
 
 
-def call(guard, tool: str, bound: float = 180, **args):
+def call(guard, tool: str, bound: float = 180, *, stamps: dict | None = None, **args):
     """One tool call through the Guard on its own connection, bounded (D-16).
-    Returns `(is_error, data, error_text, seconds)`."""
+    Returns `(is_error, data, error_text, seconds)`. `stamps["connect"]` gets the
+    monotonic time the shim connection was up, right before the tool call."""
 
     async def go():
         async with guard.connect():
+            if stamps is not None:
+                stamps["connect"] = time.monotonic()
             return await guard.call(tool, **args)
 
     try:
@@ -181,38 +184,30 @@ def mail_running(vm) -> bool:
 
 
 MAIL_APP = "/System/Applications/Mail.app/"
-# the nested bundles of Mail that carry its name (05.12-RESEARCH, #585); not
-# MailCacheDelete, which runs with Mail quit and proves nothing
-MAIL_EXTENSIONS = (
-    "MailQuickLookExtension",
-    "MailShareExtension",
-    "MailStorageManagement",
-)
+# D-44 and facts section 7 tie #585 to Mail's QUICK LOOK extension. The share and the
+# storage extensions may run too, but they do not count: one carries Mail's name only
+# in CFBundleDisplayName (05.12-RESEARCH), and MailCacheDelete runs with Mail quit.
+QUICK_LOOK = MAIL_APP + "Contents/PlugIns/MailQuickLookExtension.appex/"
 # the session start pushes the fixtures; Quick Look of an `.eml` runs
 # MailQuickLookExtension while qlmanage runs (seen in a clone, 2026-12-10)
 QL_FILE = "fixtures/test-original.eml"  # under vm.guest_dir
 
 
-def mail_extensions(ps_text: str) -> int:
-    """Processes of Mail's named extensions in a `ps -o comm=` list."""
-    paths = [ln.strip() for ln in ps_text.splitlines()]
-    return sum(
-        1
-        for p in paths
-        if p.startswith(MAIL_APP) and any(n in p for n in MAIL_EXTENSIONS)
-    )
+def quick_look_procs(ps_text: str) -> int:
+    """Processes of MailQuickLookExtension in a `ps -o comm=` list."""
+    return sum(1 for ln in ps_text.splitlines() if ln.strip().startswith(QUICK_LOOK))
 
 
-def read_extensions(vm) -> int:
-    return mail_extensions(vm.must("/bin/ps", "-axww", "-o", "comm=", timeout=30))
+def read_quick_look(vm) -> int:
+    return quick_look_procs(vm.must("/bin/ps", "-axww", "-o", "comm=", timeout=30))
 
 
-def start_mail_extension(vm, bound: float = 20) -> int:
-    """Make one of Mail's named extensions run (A17): when none runs, a Quick Look
-    preview of the fixture `.eml` starts MailQuickLookExtension (it runs while
-    qlmanage runs; stop it with `pkill -x qlmanage`). Returns the count read back;
-    0 means no extension could be started."""
-    n = read_extensions(vm)
+def start_quick_look(vm, bound: float = 20) -> int:
+    """Make MailQuickLookExtension run (D-44, A17): when it does not run, a Quick
+    Look preview of the fixture `.eml` starts it (it runs while qlmanage runs; stop
+    it with `pkill -x qlmanage`). Returns the count read back; 0 means it could not
+    be started."""
+    n = read_quick_look(vm)
     if n:
         return n
     path = f"{vm.guest_dir}/{QL_FILE}"
@@ -224,7 +219,7 @@ def start_mail_extension(vm, bound: float = 20) -> int:
     )
     end = time.monotonic() + bound
     while time.monotonic() < end:
-        n = read_extensions(vm)
+        n = read_quick_look(vm)
         if n:
             return n
         time.sleep(2)
@@ -318,10 +313,11 @@ def note(vm, name: str, line: str) -> None:
 
 
 def repair_smtp(vm) -> None:
-    """Until the golden is rebuilt with its `smtp` step, a clone keeps the host
-    `127.0.0.1:25` with port 0, and Mail cannot send. Set the values of
-    `vm_golden.SMTP_SET` in this clone only; the golden is never changed (D-13).
-    Read back, else a broken fixture."""
+    """A golden made before its `smtp` step keeps the host `127.0.0.1:25` with port
+    0, and Mail cannot send. The step runs in the next `maintain` too (`setup` runs
+    the sitting steps unless `--scripted-only`). Until a golden holds it, set the
+    values of `vm_golden.SMTP_SET` in this clone only; the golden is never changed
+    here (D-13). Read back, else a broken fixture."""
     driver = Driver(vm)
     driver.osascript(vm_golden.SMTP_SET)
     problem = vm_golden.smtp_problem(driver.osascript(vm_golden.SMTP_READ))
