@@ -226,3 +226,10 @@ def tcc_prompts(vm, since: str) -> int | None:
         return None
     marks = ("AUTHREQ_PROMPTING", "Prompting for access")
     return sum(1 for ln in lines if any(m in ln for m in marks))
+
+
+def note(vm, name: str, line: str) -> None:
+    """One evidence line in `$E/<name>.txt` (through public_line, D-56)."""
+    vm.evidence.mkdir(parents=True, exist_ok=True)
+    with (vm.evidence / f"{name}.txt").open("a") as f:
+        f.write(public_line(line) + "\n")
