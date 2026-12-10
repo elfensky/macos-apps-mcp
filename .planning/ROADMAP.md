@@ -670,7 +670,7 @@ Plans:
 
 Plans:
 **Wave 1** *(parallel: no shared source file)*
-- [ ] 05.13-01-PLAN.md — The golden image `mcp-golden`: the AX and key proof, a rehearsal in a clone, the one owner sitting (about 20 min), then the image check, the backup and the script upkeep
+- [x] 05.13-01-PLAN.md — The golden image `mcp-golden`: the AX and key proof, a rehearsal in a clone, the one owner sitting (about 20 min), then the image check, the backup and the script upkeep
 - [x] 05.13-03-PLAN.md — `deploy.py` logs the opened page path without its query, for the open checks
 
 **Wave 2** *(blocked on Wave 1)*
@@ -796,7 +796,7 @@ Plan summaries record implemented work; they do not prove current-build acceptan
 | 05.2. Bug Fixes — every open bug before Phase 6 (INSERTED) | 20/20 | Complete    | 2026-11-19 |
 | 05.6. Bug Fixes — Notes write safety, system folders, #497, #471, #521, #540, #556 (INSERTED) | 4/4 planned implementations | In progress; remaining bugs and acceptance open | - |
 | 05.12. Bug Fixes — the app after an upgrade, advisories, review defects (INSERTED) | 10/12; PR #584 merged without a plan | In progress; #568, the two advisories and #585 open; #572 and #581 open for their remaining parts | - |
-| 05.13. VM acceptance harness (INSERTED) | 1/8 | In Progress | - |
+| 05.13. VM acceptance harness (INSERTED) | 2/8 | In Progress | - |
 | 05.10. Tool surface — rubric, verb_noun, error codes (INSERTED) | 0/TBD | Not started | - |
 | 05.3. Feedback — problem reports (INSERTED) | 0/TBD | Not started | - |
 | 05.11. Paged reads — cursor (INSERTED) | 0/TBD | Not started | - |
