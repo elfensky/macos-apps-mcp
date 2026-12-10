@@ -382,7 +382,7 @@ class OpenWatch:
     alert_seen: bool = False
     alert_ended: bool = False
     sample_pid: int | None = None  # the pid that `sample` read (M12)
-    late_polls: int = 0  # polls past 30 s before the answer, failed ones too (M12)
+    late_polls: int = 0  # polls past 30 s before the answer that saw a new pid (M12)
 
 
 def watch_open(
@@ -403,13 +403,14 @@ def watch_open(
     while time.monotonic() < end:
         seen = look(vm)
         now = time.monotonic()
-        answer = seen is not None and seen[2] == want
-        if w.start_s is None and now - t0 > 30 and not answer:
-            w.late_polls += 1
         if seen is None:
             time.sleep(0.5)
             continue
         pid, alert, build = seen
+        new = pid is not None and pid != old_pid
+        late = now - t0 > 30
+        if w.start_s is None and late and new and build != want:
+            w.late_polls += 1  # a poll where a sample of the new pid could begin
         if pid and pid not in w.pids:
             w.pids.append(pid)
         if alert and not w.alert_seen:
@@ -420,8 +421,6 @@ def watch_open(
         if w.start_s is None and build == want:
             w.start_s = round(now - t0, 1)
             end = min(end, now + 30)  # the alert ends right after the answer
-        new = pid is not None and pid != old_pid
-        late = now - t0 > 30
         if sample_to and sampler is None and w.start_s is None and late and new:
             w.sample_pid = pid
             argv = ("sudo", "-n", "sample", str(pid), "10", "-file", sample_to)

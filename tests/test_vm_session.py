@@ -668,15 +668,20 @@ def test_alert_after_open_needs_a_reading(clock, monkeypatch, looks, want):
         assert t20.alert_after_open(FakeVm()) is want
 
 
-def test_watch_open_counts_the_polls_past_30_s_before_the_answer(clock):
-    clock["looks"] = [
-        (0, (10, False, "old")),
-        (31, None),
-        (0.5, None),
-        (1, (11, False, "new")),
-    ]
+@pytest.mark.parametrize(
+    "late, count",
+    [
+        ([(31, None), (0.5, None)], 0),  # a failed look: no sample could begin
+        ([(31, (10, False, "")), (0.5, (None, False, ""))], 0),  # old pid, none
+        ([(20, (11, False, "")), (5, (11, False, ""))], 0),  # a new pid before 30 s
+        ([(31, (11, False, ""))], 1),
+        ([(31, (10, False, "")), (0.5, (11, False, "")), (0.5, (12, False, ""))], 2),
+    ],
+)
+def test_watch_open_counts_the_late_polls_that_saw_a_new_pid(clock, late, count):
+    clock["looks"] = [(0, (10, False, "old")), *late, (1, (11, False, "new"))]
     w = ses.watch_open(FakeVm(), "new", 0.0, 10, "m10")
-    assert w.late_polls == 2 and w.start_s is not None  # the failed looks count
+    assert w.late_polls == count and w.start_s is not None
 
 
 def test_watch_open_answer_in_the_first_late_poll_counts_none(clock):

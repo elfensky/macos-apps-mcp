@@ -283,12 +283,65 @@ def test_m12_skip_reads_no_evidence_as_not_available():
 
     assert m12_skip(30.0, False, 0) == "not available: the start took 30 s"  # LATER
     assert m12_skip(12.5, True, 0) == "not available: the start took 12.5 s"
-    assert m12_skip(31.0, False, 0) == (
-        "not available: the start took 31 s, before a sample began"
-    )
+    # no poll saw the new pid before the answer: one text, the one RELEASING allows
+    assert m12_skip(31.0, False, 0) == "not available: the start took 31 s"
     assert m12_skip(30.5, True, 4) is None
+    with pytest.raises(HarnessError, match="1 polls past 30 s began no sample"):
+        m12_skip(42.0, False, 1)  # one poll could begin a sample: it had to
     with pytest.raises(HarnessError, match="3 polls past 30 s began no sample"):
-        m12_skip(42.0, False, 3)  # e.g. every look past 30 s failed
+        m12_skip(42.0, False, 3)
+
+
+def test_m12_texts_are_the_one_releasing_allows():
+    from tests.device.vm import test_10_upgrade_open as t10
+
+    allowed = re.compile(r"^not available: the start took [0-9.]+ s$")
+    for args in ((12.5, False, 0), (31.0, False, 0), (30.0, True, 0)):
+        assert allowed.match(t10.m12_skip(*args)), args
+    rule = (ROOT / "docs/RELEASING.md").read_text()
+    assert "`m12` may read `not available: the start took <n> s`" in rule
+
+
+@pytest.mark.parametrize(
+    "result, policy, why",
+    [
+        (
+            subprocess.CompletedProcess([], 0, "a syspolicyd line\n", ""),
+            "a syspolicyd line\n",
+            None,
+        ),
+        (subprocess.CompletedProcess([], 1, "", ""), None, "log show exited 1"),
+        (
+            HarnessError("ssh did not finish in 170 s"),
+            None,
+            "log show: ssh did not finish in 170 s",
+        ),
+    ],
+)
+def test_policy_lines_never_raise_for_m10(result, policy, why):
+    from types import SimpleNamespace
+
+    from tests.device.vm.test_10_upgrade_open import policy_lines
+
+    def sh(*cmd, timeout=120):
+        assert cmd[0] == "/usr/bin/log" and timeout == 170
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    assert policy_lines(SimpleNamespace(sh=sh), "2026-12-10 10:00:00") == (policy, why)
+
+
+def test_policy_lines_pass_an_interrupt_on():
+    from types import SimpleNamespace
+
+    from tests.device.vm.test_10_upgrade_open import policy_lines
+
+    def sh(*cmd, timeout=120):
+        raise vm_tart.Interrupted("interrupted")
+
+    with pytest.raises(vm_tart.Interrupted):
+        policy_lines(SimpleNamespace(sh=sh), "2026-12-10 10:00:00")
 
 
 def test_m12_reads_a_failed_log_show_as_a_harness_error(tmp_path):

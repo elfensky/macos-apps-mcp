@@ -13,7 +13,7 @@ import time
 import pytest
 
 from scripts import vm_golden
-from scripts.vm_tart import APP, HarnessError
+from scripts.vm_tart import APP, HarnessError, Interrupted
 from tests.device.vm.driver import Driver
 from tests.device.vm.probe_run import no_probe_running
 from tests.device.vm.session import (
@@ -54,19 +54,36 @@ def m12_word(sample_text: str, policy_text: str) -> str:
 
 def m12_skip(start_s: float, sampled: bool, late_polls: int) -> str | None:
     """Why M12 has no evidence to read, or None. The bound is LATER than 30 s. A slow
-    start whose answer came in the first poll past 30 s (`late_polls` 0: no poll
-    past 30 s before the answer) left no time for a sample: that is a gap of the
-    read, not a failure of the app. Any other late start with no sample is a
-    HarnessError: the polls (or their reads) failed to start it."""
-    if start_s <= SLOW_START_S:
+    start with no poll where a sample could begin (`late_polls` 0: no poll past 30 s
+    saw the new daemon pid before the answer) is a gap of the read, not a failure of
+    the app; it reads like a fast start (one text, the one RELEASING allows). A late
+    start with such a poll and no sample is a HarnessError: the sample did not begin."""
+    if start_s <= SLOW_START_S or (not sampled and late_polls == 0):
         return f"not available: the start took {start_s:g} s"
     if sampled:
         return None
-    if late_polls == 0:
-        return f"not available: the start took {start_s:g} s, before a sample began"
     raise HarnessError(
         f"the start took {start_s:g} s and {late_polls} polls past 30 s began no sample"
     )
+
+
+def policy_lines(vm, since: str) -> tuple[str | None, str | None]:
+    """(the syspolicyd and amfid lines since the open, None) or (None, why not). M12
+    reads them; M10 does not depend on them, so a failed or slow read is no error
+    here (an interrupt still ends the run)."""
+    try:
+        done = vm.sh(
+            *("/usr/bin/log", "show", "--start", since, "--style", "compact"),
+            *("--predicate", 'process == "syspolicyd" OR process == "amfid"'),
+            timeout=170,
+        )
+    except Interrupted:
+        raise
+    except HarnessError as exc:  # the bound expired, or ssh failed
+        return None, f"log show: {exc}"
+    if done.returncode != 0:
+        return None, f"log show exited {done.returncode}"
+    return done.stdout or "", None
 
 
 def test_m10_upgrade_open_restarts_the_daemon_once(vm):
@@ -100,15 +117,11 @@ def test_m10_upgrade_open_restarts_the_daemon_once(vm):
     )
     if w.start_s is not None and w.start_s > SLOW_START_S:
         # D-43: the policy lines of the start, after the answer
-        done = vm.sh(
-            *("/usr/bin/log", "show", "--start", since, "--style", "compact"),
-            *("--predicate", 'process == "syspolicyd" OR process == "amfid"'),
-            timeout=170,
-        )
-        if done.returncode != 0:  # M12 reads it; M10 does not depend on it
-            m12["policy_error"] = f"log show exited {done.returncode}"
+        policy, why = policy_lines(vm, since)
+        if why:  # M12 reads it; M10 does not depend on it
+            m12["policy_error"] = why
         else:
-            (vm.evidence / "m12-policy.txt").write_text(done.stdout or "")
+            (vm.evidence / "m12-policy.txt").write_text(policy)
         text = vm.sh("cat", sample, timeout=60).stdout if w.sample_pid else ""
         (vm.evidence / "m12-sample.txt").write_text(text or "")
 
