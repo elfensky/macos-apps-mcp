@@ -484,6 +484,8 @@ def run(args: argparse.Namespace) -> int:
             harness = PARTIAL
     except HarnessError as exc:
         harness = _STATE["reason"] or str(exc) or "a harness error"
+    except Exception as exc:  # a bug must never leave `harness: ok` behind
+        harness = _STATE["reason"] or f"the runner failed: {type(exc).__name__}"
     finally:
         if record is not None:
             write_record(record, lines, builds, started, now_text(), harness)
