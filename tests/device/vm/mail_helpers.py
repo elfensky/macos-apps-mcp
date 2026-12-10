@@ -13,6 +13,8 @@ HarnessError, never a failed check (D-06, D-40).
 from __future__ import annotations
 
 import asyncio
+import re
+import shlex
 import time
 
 from macos_apps_mcp.adapters import mail_addressing
@@ -101,6 +103,14 @@ def must_call(guard, tool: str, bound: float = 180, **args):
     return data
 
 
+def drafts_rows(guard) -> list[dict]:
+    """The `drafts()` rows. A truncated answer cannot prove that a draft is absent."""
+    data = must_call(guard, "drafts", 120) or {}
+    if data.get("truncated"):
+        raise HarnessError("drafts() is truncated: an absence cannot be proven")
+    return data.get("results") or []
+
+
 def original(vm, guard, which: str) -> dict:
     """The seeded original (`test` or `signature`): exactly one INBOX row with the
     fixture's subject and Message-ID, else a broken fixture. The Guard then owns it,
@@ -158,8 +168,67 @@ def discard_reply(vm, orig: dict, before: set[int]) -> bool:
     return True
 
 
+def guest_rc(done, what: str, ok: tuple[int, ...] = (0, 1)) -> int:
+    """The exit code of a guest read that decides a verdict. Any other code (ssh's
+    255 for a dropped session, a tool's own error) is a HarnessError, never "no"."""
+    if done.returncode not in ok:
+        raise HarnessError(f"{what}: the guest read failed (exit {done.returncode})")
+    return done.returncode
+
+
 def mail_running(vm) -> bool:
-    return vm.sh("pgrep", "-x", "Mail", timeout=30).returncode == 0
+    return guest_rc(vm.sh("pgrep", "-x", "Mail", timeout=30), "pgrep Mail") == 0
+
+
+MAIL_APP = "/System/Applications/Mail.app/"
+# the nested bundles of Mail that carry its name (05.12-RESEARCH, #585); not
+# MailCacheDelete, which runs with Mail quit and proves nothing
+MAIL_EXTENSIONS = (
+    "MailQuickLookExtension",
+    "MailShareExtension",
+    "MailStorageManagement",
+)
+# the session start pushes the fixtures; Quick Look of an `.eml` runs
+# MailQuickLookExtension while qlmanage runs (seen in a clone, 2026-12-10)
+QL_FILE = "fixtures/test-original.eml"  # under vm.guest_dir
+
+
+def mail_extensions(ps_text: str) -> int:
+    """Processes of Mail's named extensions in a `ps -o comm=` list."""
+    paths = [ln.strip() for ln in ps_text.splitlines()]
+    return sum(
+        1
+        for p in paths
+        if p.startswith(MAIL_APP) and any(n in p for n in MAIL_EXTENSIONS)
+    )
+
+
+def read_extensions(vm) -> int:
+    return mail_extensions(vm.must("/bin/ps", "-axww", "-o", "comm=", timeout=30))
+
+
+def start_mail_extension(vm, bound: float = 20) -> int:
+    """Make one of Mail's named extensions run (A17): when none runs, a Quick Look
+    preview of the fixture `.eml` starts MailQuickLookExtension (it runs while
+    qlmanage runs; stop it with `pkill -x qlmanage`). Returns the count read back;
+    0 means no extension could be started."""
+    n = read_extensions(vm)
+    if n:
+        return n
+    path = f"{vm.guest_dir}/{QL_FILE}"
+    vm.must(
+        "sh",
+        "-c",
+        f"nohup qlmanage -p {shlex.quote(path)} >/dev/null 2>&1 </dev/null &",
+        timeout=60,
+    )
+    end = time.monotonic() + bound
+    while time.monotonic() < end:
+        n = read_extensions(vm)
+        if n:
+            return n
+        time.sleep(2)
+    return 0
 
 
 def quit_mail(vm, bound: float = 60) -> None:
@@ -202,6 +271,17 @@ def quote_setting(vm, on: bool) -> None:
     open_mail(vm)
 
 
+def names_mail(text: str) -> bool:
+    """A refusal names Mail: its exact name as a word, or its bundle id."""
+    return MAIL in text or re.search(r"(?<![\w.])Mail(?![\w])", text) is not None
+
+
+def window_check_refusal(text: str) -> bool:
+    """D-45's refusal: the text HOLDS `window check:`. The app wraps it, as in
+    `mail_reply did not complete (window check: ...)`, so it never starts with it."""
+    return "window check:" in text
+
+
 def guest_time(vm) -> str:
     """The guest clock, in the form `log show --start` takes."""
     return vm.must("date", "+%Y-%m-%d %H:%M:%S")
@@ -209,7 +289,8 @@ def guest_time(vm) -> str:
 
 def tcc_prompts(vm, since: str) -> int | None:
     """Prompting lines of the TCC log since `since` (A16); None when the predicate
-    finds no TCC line at all (the log is not readable this way)."""
+    finds no TCC line at all (the log is not readable this way). A failed read is a
+    HarnessError: it can never read as 0 prompts."""
     done = vm.sh(
         "/usr/bin/log",
         "show",
@@ -221,8 +302,9 @@ def tcc_prompts(vm, since: str) -> int | None:
         'subsystem == "com.apple.TCC"',
         timeout=180,
     )
+    guest_rc(done, "the TCC log", ok=(0,))
     lines = [ln for ln in (done.stdout or "").splitlines() if "TCC" in ln]
-    if done.returncode != 0 or not lines:
+    if not lines:
         return None
     marks = ("AUTHREQ_PROMPTING", "Prompting for access")
     return sum(1 for ln in lines if any(m in ln for m in marks))
@@ -236,24 +318,30 @@ def note(vm, name: str, line: str) -> None:
 
 
 def repair_smtp(vm) -> None:
-    """The image stores the test account's SMTP host as `127.0.0.1:25` with port 0;
-    Mail then greets postfix, quits and leaves the message in the Outbox ("Cannot
-    send message using the server"). Set every SMTP server to host `127.0.0.1`, port
-    25 in this clone only; the golden is never changed (D-13). Read back, else a
-    broken fixture."""
+    """Until the golden is rebuilt with its `smtp` step, a clone keeps the host
+    `127.0.0.1:25` with port 0, and Mail cannot send. Set the values of
+    `vm_golden.SMTP_SET` in this clone only; the golden is never changed (D-13).
+    Read back, else a broken fixture."""
     driver = Driver(vm)
-    driver.osascript(
-        f'tell application id "{MAIL}"\n'
-        "  repeat with s in smtp servers\n"
-        '    set server name of s to "127.0.0.1"\n'
-        "    set port of s to 25\n"
-        "  end repeat\nend tell"
-    )
-    got = driver.osascript(
-        f'tell application id "{MAIL}" to get {{server name, port}} of every '
-        "smtp server"
-    )
-    words = [w.strip() for w in got.split(",")]
-    half = len(words) // 2
-    if not half or set(words[:half]) != {"127.0.0.1"} or set(words[half:]) != {"25"}:
-        raise HarnessError("an SMTP server of the clone is not 127.0.0.1 port 25")
+    driver.osascript(vm_golden.SMTP_SET)
+    problem = vm_golden.smtp_problem(driver.osascript(vm_golden.SMTP_READ))
+    if problem:
+        raise HarnessError(problem)
+
+
+# --- M16 (D-47): the owner's strict rule of 2026-12-10 ---------------------------
+
+SETTLE = "did not appear in the reply within"
+RESIDUAL = "(the #610 residual)"
+
+
+def m16_try(is_error: bool, text: str, out: dict, changed: bool) -> str | None:
+    """One try of M16: "passed", a failure text, or None (try again). EVERY changed
+    hand window fails and names the #610 residual. A pass needs the settle refusal
+    AND a real stop (the window was seen, Mail was stopped)."""
+    settle = is_error and SETTLE in text
+    if changed:
+        what = "a settle refusal" if settle else "a refusal" if is_error else "a reply"
+        return f"the hand window changed after {what} {RESIDUAL}"
+    stopped = out.get("window_seen") == "yes" and int(out.get("stopped_ms") or 0) > 0
+    return "passed" if settle and stopped else None
