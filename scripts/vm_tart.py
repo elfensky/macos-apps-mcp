@@ -127,7 +127,12 @@ def doctor_ok(report) -> bool:
 
 def pick_window(windows: list[dict], name: str) -> int:
     """The id of the one `tart` window whose title holds the clone name."""
-    hits = [w for w in windows if w["owner"] == "tart" and name in (w["title"] or "")]
+    # the window server names the owner "Tart" (seen 2026-12-10), the CLI is `tart`
+    hits = [
+        w
+        for w in windows
+        if w["owner"].lower() == "tart" and name in (w["title"] or "")
+    ]
     if len(hits) != 1:
         raise HarnessError(f"{len(hits)} tart windows match the clone name, need 1")
     return hits[0]["id"]

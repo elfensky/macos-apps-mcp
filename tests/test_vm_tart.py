@@ -164,6 +164,7 @@ def win(owner, title, number):
 
 def test_pick_window():
     assert vm_tart.pick_window([win("tart", "mcp-dev-1", 7)], "mcp-dev-1") == 7
+    assert vm_tart.pick_window([win("Tart", "mcp-dev-1", 7)], "mcp-dev-1") == 7
     with pytest.raises(vm_tart.HarnessError):
         vm_tart.pick_window([], "mcp-dev-1")
     two = [win("tart", "mcp-dev-1", 7), win("tart", "mcp-dev-1 (2)", 8)]
