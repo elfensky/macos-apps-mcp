@@ -153,3 +153,22 @@ class Driver:
             f"  make new document with properties {{text:{_as(text)}}}\n"
             "  activate\nend tell"
         )
+
+    def frontmost(self) -> str:
+        """The bundle id of the frontmost app, read through System Events."""
+        return self.osascript(
+            f'tell application id "{SYSTEM_EVENTS}" to get bundle identifier of '
+            "(first process whose frontmost is true)",
+            timeout=30,
+        )
+
+    def textedit_close(self) -> None:
+        """Close every TextEdit document unsaved (the clone holds only ours), read
+        back to 0."""
+        left = self.osascript(
+            f'tell application id "{TEXTEDIT}"\n'
+            "  close every document saving no\n"
+            "  return count of documents\nend tell"
+        )
+        if left != "0":
+            raise HarnessError(f"{left} TextEdit documents stay open")

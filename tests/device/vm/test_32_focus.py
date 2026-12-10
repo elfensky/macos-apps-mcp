@@ -3,13 +3,19 @@ app (TextEdit) puts the text above Mail's quote or refuses with a `window check:
 Sheet step D of plan 05.12-09.
 
 The control (D-40): with Mail frontmost the same call puts the text first. The Drafts
-read at the last write's return + 120 s reads no new `Re:` row (D-15).
+baseline is taken AFTER the control (its last write + 120 s), so only the call under
+test can add a row; the read at the last write's return + 120 s reads no new `Re:` row
+(D-15). Right before the call, System Events must read TextEdit frontmost, else a
+HarnessError; the time from that read to the call is recorded.
 """
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
+from scripts.vm_tart import HarnessError
 from tests.device.vm.driver import TEXTEDIT, Driver
 from tests.device.vm.mail_helpers import (
     DRAFTS_WAIT_S,
@@ -22,6 +28,7 @@ from tests.device.vm.mail_helpers import (
     original,
     outgoing_ids,
     wait_and_read_drafts,
+    window_check_refusal,
     wrote,
 )
 from tests.device.vm.probe_run import probe
@@ -35,7 +42,6 @@ def test_m14_reply_after_focus_change_places_text_or_refuses(vm, guard):
     orig = original(vm, guard, "test")
     tail = FIXTURES["test"][2]
     driver = Driver(vm)
-    token = baseline(vm)  # waits for the last Mail write of the run + 120 s
     args = {"message_id": orig["id"], "mailbox": orig["mailbox"]}
 
     def control():
@@ -53,22 +59,44 @@ def test_m14_reply_after_focus_change_places_text_or_refuses(vm, guard):
         assert read.get("text_first") == "yes", "text_first"
 
     positive_control("Mail frontmost: the text lands first", control)
+    # after the control: its window cannot add a row (the control's last write + 120 s)
+    token = baseline(vm)
 
     before = outgoing_ids(vm)
     driver.textedit_new("VMTEST other")
-    driver.focus(TEXTEDIT)
-    is_error, _d, text, _s = call(guard, "mail_reply", reply_body="VMTEST-D-1", **args)
-    wrote(vm)
-    read = {}
     try:
-        if not is_error:
-            read = probe(vm, "reply-read", "VMTEST-D-1", "--tail", tail)
+        t_focus = time.monotonic()
+        driver.focus(TEXTEDIT)
+        front = driver.frontmost()
+        t_read = time.monotonic()
+        if front != TEXTEDIT:
+            raise HarnessError(f"System Events reads {front} frontmost, not TextEdit")
+        t_call = time.monotonic()
+        is_error, _d, text, _s = call(
+            guard, "mail_reply", reply_body="VMTEST-D-1", **args
+        )
+        wrote(vm)
+        t_return = time.monotonic()
+        read = {}
+        try:
+            if not is_error:
+                read = probe(vm, "reply-read", "VMTEST-D-1", "--tail", tail)
+        finally:
+            discard_reply(vm, orig, before)
+            open_ms = int((time.monotonic() - t_return) * 1000)
     finally:
-        discard_reply(vm, orig, before)
+        driver.textedit_close()
     outcome = "refused: " + text.strip()[:60] if is_error else "placed"
-    note(vm, "m14", f"after focus change: {outcome}")
+    note(
+        vm,
+        "m14",
+        f"after focus change: {outcome} frontmost=TextEdit"
+        f" focus_to_read_ms={int((t_read - t_focus) * 1000)}"
+        f" read_to_call_ms={int((t_call - t_read) * 1000)}"
+        f" window_open_ms={open_ms}",
+    )
     if is_error:
-        assert text.strip().startswith("window check:"), (
+        assert window_check_refusal(text), (
             "mail_reply after a focus change refused without a window check text"
         )
     else:
