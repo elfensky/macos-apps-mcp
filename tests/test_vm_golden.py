@@ -50,6 +50,7 @@ class FakeGuest:
         self.mail_read = "1"
         self.mail_up = False
         self.imap = "* OK [CAPABILITY IMAP4rev1] Dovecot ready."
+        self.smtp = "127.0.0.1:25, 127.0.0.1, 0, 25"  # what the account sheet stored
 
     def has(self, path):
         return path in self.fs
@@ -59,6 +60,8 @@ class FakeGuest:
         return None if value is None else value.strip()
 
     def out(self, *cmd, timeout=60):
+        if cmd[:2] == ("osascript", "-e") and cmd[2] == vg.SMTP_READ:
+            return self.smtp
         if cmd[:3] == ("sudo", "-n", "lsof"):
             return self.lsof[int(cmd[4].split(":")[1])]
         if cmd[0] == "sh" and "kickstart" in cmd[-1]:
@@ -92,6 +95,8 @@ class FakeGuest:
 
     def do(self, *cmd, timeout=120):
         self.writes.append(cmd)
+        if cmd[:3] == ("osascript", "-e", vg.SMTP_SET):
+            self.smtp = "127.0.0.1, 127.0.0.1, 25, 25"
         if any(word in " ".join(cmd) for word in self.fail_on):
             raise vm_tart.HarnessError("a guest command failed")
         if cmd[0] == "sh" and "defaults export com.apple.mail -" in cmd[2]:
@@ -1195,3 +1200,34 @@ def test_quote_problem_reads_an_old_text_manifest_and_flags_a_bad_one(ctx):
     g.mail_read = "0"
     assert "differs" in vg.quote_problem(g, {"quote_key": "K", "quote_on": "True"})
     assert "not a bool" in vg.quote_problem(g, {"quote_key": "K", "quote_on": "maybe"})
+
+
+@pytest.mark.parametrize(
+    ("text", "ok"),
+    [
+        ("127.0.0.1, 127.0.0.1, 25, 25", True),
+        ("127.0.0.1, 25", True),
+        ("127.0.0.1:25, 127.0.0.1, 0, 25", False),  # the stored sheet values
+        ("127.0.0.1, 127.0.0.1, 0, 25", False),
+        ("127.0.0.1, 127.0.0.1, 25, 587", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_smtp_problem_needs_every_server_on_loopback_port_25(text, ok):
+    assert (vg.smtp_problem(text) is None) is ok
+
+
+def test_the_smtp_step_sets_and_the_image_check_reads_it(ctx):
+    step = next(s for s in vg.steps(ctx) if s.name == "smtp")
+    assert step.sitting  # it needs the Mail accounts and the driver's Mail grant
+    g = FakeGuest(ctx)
+    g.doctor = lambda: {}
+    assert not step.check(g, ctx)
+    assert "smtp is not in place" in vg.check_problems(g, ctx)
+    step.apply(g, ctx)
+    assert ("osascript", "-e", vg.SMTP_SET) in g.writes
+    assert step.check(g, ctx)
+    assert "smtp is not in place" not in vg.check_problems(g, ctx)
+    assert 'set server name of s to "127.0.0.1"' in vg.SMTP_SET
+    assert "set port of s to 25" in vg.SMTP_SET
