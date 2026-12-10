@@ -435,6 +435,7 @@ class Guest:
         return data
 
     def doctor(self) -> dict:
+        vm_tart.start_apps(self.dest)
         return vm_tart.doctor(self.dest, 60)
 
     def eventkit(self, home: str, code: str) -> str:
@@ -601,13 +602,23 @@ def conf_apply(g: Guest, c: Ctx) -> None:
     g.put(DOVECOT_CONF, fixture("dovecot.conf"), sudo=True)
     g.put(DOVECOT_USERS, users_text(c), sudo=True)
     g.do("sudo", "-n", f"{OPT}/opt/dovecot/bin/doveconf", "-n", "-c", DOVECOT_CONF)
+    # a running dovecot keeps the old config: unload it, dovecot-daemon loads it again
+    unload = "sudo -n launchctl bootout system/test.vm.dovecot 2>/dev/null; true"
+    g.do("sh", "-c", unload)
+
+
+def _imap_ready(g: Guest) -> bool:
+    """The IMAP greeting, not only an open port: when the login process cannot start,
+    port 143 still accepts and nothing answers (seen 2026-12-10)."""
+    text = g.out("sh", "-c", "sleep 3 | nc -w 5 127.0.0.1 143") or ""
+    return "Dovecot ready" in text
 
 
 def dovecot_check(g: Guest, c: Ctx) -> bool:
     return (
         g.text(DOVECOT_PLIST) == dovecot_plist().strip()
         and _loaded(g, "test.vm.dovecot")
-        and _port(g, 143)
+        and _imap_ready(g)
     )
 
 
@@ -616,6 +627,8 @@ def dovecot_apply(g: Guest, c: Ctx) -> None:
     g.do("sudo", "-n", "chown", "root:wheel", DOVECOT_PLIST)
     _load_daemon(g, DOVECOT_PLIST, "test.vm.dovecot")
     _wait_port(g, 143, "dovecot")
+    if not _imap_ready(g):
+        raise HarnessError("dovecot listens on 143 but sends no IMAP greeting")
 
 
 def postfix_check(g: Guest, c: Ctx) -> bool:
