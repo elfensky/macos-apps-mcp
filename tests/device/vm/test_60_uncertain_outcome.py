@@ -40,14 +40,35 @@ ENDED = "daemon connection ended without a result"
 RISK = "MAY HAVE COMPLETED"
 
 
+def m11_reading(error: str, returned: list[tuple[float, float]], t0: float):
+    """What the first error of the loop shows. `returned`: (seconds, end time) of each
+    call that returned; `t0`: the time of the open (both monotonic).
+
+    None: the uncertain-outcome text, M11 goes on to its reads. A skip reason: the
+    error is a plain refusal and a call returned after the open, so the daemon
+    finished that call in its graceful stop on SIGTERM; launchd sends SIGKILL only
+    after the exit timeout (5 s in the clone), and a call that ends within it has a
+    definite result, not the uncertain one. A HarnessError: anything else, as a
+    refusal with no call ending after the open is the restart between two calls."""
+    if ENDED in error and RISK in error:
+        return None
+    if returned and returned[-1][1] > t0:
+        ran = returned[-1][0]
+        return (
+            "not exercised: the daemon finished the call before it stopped "
+            f"(graceful stop, {ran:.0f} s)"
+        )
+    raise HarnessError("the restart landed between two calls")
+
+
 def _text(result) -> str:
     return " ".join(getattr(b, "text", "") or "" for b in result.content or [])
 
 
-async def _until_error(client, runs: list[float]) -> tuple[str, float]:
+async def _until_error(client, runs: list[tuple[float, float]]) -> tuple[str, float]:
     """Call again at once while each call returns; stop at the FIRST error and never
     call again (no replay). Returns the error text and how long that call ran; `runs`
-    gets the seconds of each call that returned."""
+    gets (seconds, end time) of each call that returned."""
     while True:
         t = time.monotonic()
         try:
@@ -58,7 +79,7 @@ async def _until_error(client, runs: list[float]) -> tuple[str, float]:
             return str(exc) or type(exc).__name__, time.monotonic() - t
         if r.is_error:
             return _text(r), time.monotonic() - t
-        runs.append(time.monotonic() - t)
+        runs.append((time.monotonic() - t, time.monotonic()))
 
 
 def test_m11_uncertain_outcome_names_the_risk_and_replays_nothing(vm, guard):
@@ -80,7 +101,7 @@ def test_m11_uncertain_outcome_names_the_risk_and_replays_nothing(vm, guard):
                 raise HarnessError(f"positive control failed: {TOOL}: {why}") from None
             if r.is_error:
                 raise HarnessError(f"positive control failed: {TOOL} returned an error")
-            runs.append(time.monotonic() - t)  # the control first
+            runs.append((time.monotonic() - t, time.monotonic()))  # the control
             await asyncio.to_thread(stage_build2)
             loop = asyncio.create_task(_until_error(client, runs))
             await asyncio.sleep(1)
@@ -108,7 +129,7 @@ def test_m11_uncertain_outcome_names_the_risk_and_replays_nothing(vm, guard):
         w = watch_open(vm, want, t0, old_pid, "m11")
         return {"t0": t0, "w": w, "before": before, "since": since}
 
-    runs: list[float] = []
+    runs: list[tuple[float, float]] = []
     opened, error = asyncio.run(run())
     w = opened["w"]
     line = wait_open_line(vm, opened["before"]) if w.start_s is not None else None
@@ -116,13 +137,15 @@ def test_m11_uncertain_outcome_names_the_risk_and_replays_nothing(vm, guard):
     assert error is not None, "the open did not interrupt the call in flight"
     error, ran, after = error
     head = public_line((error.strip().splitlines() or ["(empty)"])[-1])[:200]
-    calls = " ".join(f"{s:.1f}" for s in runs)
+    calls = " ".join(f"{s:.1f}" for s, _ in runs)
+    last_end = f"{runs[-1][1] - opened['t0']:.1f}" if runs else "none"
     (vm.evidence / "m11-error.txt").write_text(
         f"error: {head}\nran_s: {ran:.1f}\nafter_open_s: {after:.1f}\n"
-        f"returned_calls_s: {calls}\n"
+        f"returned_calls_s: {calls}\nlast_return_after_open_s: {last_end}\n"
     )
-    if ENDED not in error or RISK not in error:
-        raise HarnessError("the restart landed between two calls")
+    why = m11_reading(error, runs, opened["t0"])
+    if why:
+        pytest.skip(why)
     assert w.start_s is not None, "build 2 did not serve within 300 s"
     assert w.alert_seen and w.alert_ended, (
         "the open that restarted the daemon showed no alert"
