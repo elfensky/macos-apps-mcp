@@ -1155,6 +1155,41 @@ def test_private_result_leaves_no_output_in_a_pytest_traceback(tmp_path):
         assert marker not in text and "hidden-xk3" not in text, f.name
 
 
+def test_private_result_kills_the_group_on_an_interrupt(tmp_path):
+    """An interrupt of the caller inside the wait: the runner's group is gone."""
+    import os
+    import signal
+    import time
+
+    pid_file = tmp_path / "sleep.pid"
+    runner = fake_runner(tmp_path / "r", f"sleep 40 & echo $! > {pid_file}; wait")
+
+    def interrupt(signum, frame):
+        raise KeyboardInterrupt
+
+    old = signal.signal(signal.SIGALRM, interrupt)
+    signal.setitimer(signal.ITIMER_REAL, 1.0)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            vm_acceptance.private_result(runner, "admin@vm", 30)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, old)
+    pid = int(pid_file.read_text())
+    end = time.monotonic() + 5
+    try:
+        while time.monotonic() < end:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.1)
+        pytest.fail("the runner's group outlived the interrupt")
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
+
 def test_child_env_drops_python_optimize(monkeypatch):
     monkeypatch.setenv("PYTHONOPTIMIZE", "1")  # -O would strip every assert
     env = vm_acceptance.child_env("admin@vm", "mcp-run-20261210-000000", Path("/e"))

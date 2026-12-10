@@ -242,9 +242,10 @@ def private_word(text: str) -> str:
 
 
 def _private_stdout(runner: str, dest: str, bound: float) -> str | None:
-    """The runner's stdout when it exited 0 within the bound; else None. It never
-    raises, so no traceback holds a frame of it. The runner runs in its own process
-    group, killed whole at the bound: a child that keeps stdout open ends with it."""
+    """The runner's stdout when it exited 0 within the bound; else None. Only an
+    interrupt raises through it. The runner runs in its own process group, killed
+    whole at the bound or on any other end of the wait: no runner outlives the hook
+    against a kept clone, and a child that keeps stdout open ends with it."""
     try:
         child = subprocess.Popen(
             [runner, dest],
@@ -257,12 +258,14 @@ def _private_stdout(runner: str, dest: str, bound: float) -> str | None:
         return None
     try:
         out, _ = child.communicate(timeout=bound)
-    except subprocess.TimeoutExpired:
+    except BaseException as exc:  # the bound, an interrupt, any other end of the wait
         with contextlib.suppress(OSError):  # the leader is not reaped yet: its group
             os.killpg(child.pid, signal.SIGKILL)
         child.stdout.close()
         child.wait()
-        return None
+        if isinstance(exc, subprocess.TimeoutExpired):
+            return None
+        raise
     if child.returncode != 0:  # a non-zero exit or a signal: no result
         return None
     return out.decode("utf-8", errors="replace")
