@@ -227,6 +227,26 @@ def test_up_removes_the_clone_when_the_start_fails(monkeypatch, tmp_path):
     assert [c[1] for c in seen if c[1] in ("stop", "delete")] == ["stop", "delete"]
 
 
+def test_up_keeps_the_clone_of_an_interrupted_start(monkeypatch, tmp_path):
+    import json
+
+    seen = []
+
+    def fake(argv, timeout=120, env=None):
+        seen.append(list(argv))
+        if argv[0] == "ssh":  # the signal lands in an ssh try of the wait
+            raise vm_tart.Interrupted("interrupted")
+        out = json.dumps([vm("mcp-golden")]) if argv[1] == "list" else ""
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    monkeypatch.setattr(vm_tart, "_run", fake)
+    monkeypatch.setattr(vm_tart, "start", lambda name, share: vm_tart._wait_ssh("a@b"))
+    with pytest.raises(vm_tart.Interrupted):
+        vm_tart.up(CLONE, tmp_path)
+    assert ["tart", "clone", "mcp-golden", CLONE] in seen
+    assert not [c for c in seen if c[1] in ("stop", "delete")]  # the runner keeps it
+
+
 @pytest.mark.parametrize(
     "line",
     [
