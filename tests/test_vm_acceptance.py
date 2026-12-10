@@ -1153,3 +1153,9 @@ def test_private_result_leaves_no_output_in_a_pytest_traceback(tmp_path):
     for f in out.iterdir():
         text = f.read_text()
         assert marker not in text and "hidden-xk3" not in text, f.name
+
+
+def test_child_env_drops_python_optimize(monkeypatch):
+    monkeypatch.setenv("PYTHONOPTIMIZE", "1")  # -O would strip every assert
+    env = vm_acceptance.child_env("admin@vm", "mcp-run-20261210-000000", Path("/e"))
+    assert "PYTHONOPTIMIZE" not in env

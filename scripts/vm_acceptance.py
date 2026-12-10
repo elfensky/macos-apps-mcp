@@ -545,8 +545,10 @@ def pytest_problem(code: int) -> str | None:
 def child_env(dest: str, name: str, evidence: Path) -> dict[str, str]:
     """The environment contract of `tests/device/vm/conftest.py` (plan 04)."""
     share = vm_tart.GUEST_SHARE
+    # -O would strip every assert of the checks: a miss would read passed
+    keep = {k: v for k, v in os.environ.items() if k != "PYTHONOPTIMIZE"}
     return {
-        **os.environ,
+        **keep,
         "MACOS_APPS_VM": "1",
         "MACOS_APPS_DEVICE_SSH": dest,
         "MACOS_APPS_VM_NAME": name,
