@@ -250,7 +250,7 @@ def test_m11_reading_tells_a_graceful_stop_from_a_restart_between_calls():
     for returned in ([], [(6.5, 90.0)]):  # no call ended after the open
         with pytest.raises(HarnessError, match="between two calls"):
             m11_reading(refused, 0.1, returned, 100.0)
-    gone = "Error calling tool 'mail_index_bodies': [Errno 2] No such file"
+    gone = "Error calling tool 'mail_index_bodies': [Errno 2] No such file or directory"
     assert m11_reading(gone, 0.1, [(12.4, 108.0)], 100.0).startswith("not exercised")
     with pytest.raises(HarnessError, match="between two calls"):
         m11_reading(gone, 0.1, [], 100.0)
@@ -276,6 +276,33 @@ def test_m11_reading_fails_a_short_error_that_is_no_refused_connect():
     assert m11_reading(reset, 1.5, after_open, 100.0) == failed  # not `not exercised`
     assert m11_reading(reset, 1.5, [], 100.0) == failed  # not a harness error
     assert m11_reading(ENDED, 0.1, [], 100.0) == failed  # one phrase is not enough
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        # a tool error of the daemon that names a missing file is no refused connect
+        "Error calling tool 'mail_index_bodies': [Errno 2] No such file or directory:"
+        " '/x/Envelope Index'",
+        "Error calling tool 'mail_index_ids': [Errno 61] Connection refused",
+        "Error calling tool 'mail_index_bodies': [Errno 61] Connection refused (x)",
+        "[Errno 61] Connection refused",
+    ],
+)
+def test_m11_reading_matches_only_the_exact_connect_errors(error):
+    from tests.device.vm.test_60_uncertain_outcome import m11_reading
+
+    failed = "failed: the call reached the daemon and ended without that text"
+    assert m11_reading(error, 0.1, [(6.5, 108.0)], 100.0) == failed
+    assert m11_reading(error + "\n", 0.1, [], 100.0) == failed  # no harness error
+
+
+def test_m11_reading_takes_the_connect_errors_with_white_space():
+    from tests.device.vm.test_60_uncertain_outcome import REFUSED, m11_reading
+
+    for error in REFUSED:
+        why = m11_reading(f"{error}\n", 0.1, [(6.5, 108.0)], 100.0)
+        assert why.startswith("not exercised")
 
 
 def test_m12_skip_reads_no_evidence_as_not_available():
