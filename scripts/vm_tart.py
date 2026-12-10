@@ -295,6 +295,8 @@ def up(name: str, share_dir: Path, need_manifest: bool = True) -> str:
         if need_manifest:
             read_manifest(dest)
         return dest
+    except Interrupted:
+        raise  # D-37: the runner keeps an interrupted run's clone (`down(keep=True)`)
     except BaseException:
         down(name)  # never strand a clone
         raise
