@@ -106,7 +106,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["integration: real macOS / EventKit / TCC — run manually, never in CI", "device: through the INSTALLED daemon over its unix socket — run manually, never in CI"]
+markers = ["integration: real macOS / EventKit / TCC — run manually, never in CI", "device: through the INSTALLED daemon over its unix socket — run manually, never in CI", "vm: in a clone of the acceptance VM, set by scripts/vm_acceptance.py — never in CI"]
 addopts = "-m 'not integration and not device'"
 
 # TestPyPI as a named publish target. `explicit = true` keeps it out of normal
