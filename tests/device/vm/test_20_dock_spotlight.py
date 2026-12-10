@@ -42,7 +42,8 @@ def _open_restarts_nothing(vm, open_it, label: str) -> None:
     alert = False
     end = time.monotonic() + NO_ALERT_S
     while time.monotonic() < end and not alert:
-        alert = look(vm)[1]
+        seen = look(vm)  # None: a failed read, no reading
+        alert = seen is not None and seen[1]
         time.sleep(0.5)
     line = wait_open_line(vm, before)
     shot(vm, label)

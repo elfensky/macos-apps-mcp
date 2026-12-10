@@ -17,8 +17,11 @@ from scripts.vm_tart import APP, HarnessError
 from tests.device.vm.driver import Driver
 from tests.device.vm.probe_run import no_probe_running
 from tests.device.vm.session import (
+    WITHHELD_KEY,
     build_stamp,
     daemon_pid,
+    daemon_runs,
+    guest_now,
     open_log_count,
     shot,
     stage_app,
@@ -49,6 +52,17 @@ def m12_word(sample_text: str, policy_text: str) -> str:
     return "yes" if frames and not python and policy else "unclear"
 
 
+def m12_skip(start_s: float, sampled: bool) -> str | None:
+    """Why M12 has no evidence to read, or None. The bound is LATER than 30 s. A slow
+    start whose answer came in the first poll past 30 s left no time for a sample:
+    that is a gap of the read, not a failure of the app."""
+    if start_s <= SLOW_START_S:
+        return f"not available: the start took {start_s:g} s"
+    if not sampled:
+        return f"not available: the start took {start_s:g} s, before a sample began"
+    return None
+
+
 def test_m10_upgrade_open_restarts_the_daemon_once(vm):
     old = vm.manifest.get("old_build") or ""
     have = (vm.sh("cat", vm_golden.BUILD_STAMP, timeout=30).stdout or "").strip()
@@ -58,14 +72,19 @@ def test_m10_upgrade_open_restarts_the_daemon_once(vm):
         raise HarnessError("build1 is not set")
     want = build_stamp(vm, vm.build1)
     old_pid = daemon_pid(vm)
+    if old_pid is None:
+        raise HarnessError("the daemon runs no process before the open")
+    runs = daemon_runs(vm)
     no_probe_running(vm)  # a live probe would turn the open into a reopen
     stage_app(vm, vm.build1)  # no daemon restart command: the open must do it
     before = open_log_count(vm)
     sample = f"{vm.guest_dir}/m12-sample.txt"
+    since = guest_now(vm)
     t0 = time.monotonic()
     Driver(vm).finder_open(APP)
     w = watch_open(vm, want, t0, old_pid, "m10", sample_to=sample)
     line = wait_open_line(vm, before) if w.start_s is not None else None
+    restarts = daemon_runs(vm) - runs  # counted by launchd, not sampled
     vm.state["open_finder"] = {"line": line, "dashboard": shot(vm, "m10-dashboard")}
     vm.state["m12"] = {"start_s": w.start_s, "sampled": w.sample_pid is not None}
     (vm.evidence / "m12-start.txt").write_text(
@@ -74,7 +93,7 @@ def test_m10_upgrade_open_restarts_the_daemon_once(vm):
     if w.start_s is not None and w.start_s > SLOW_START_S:
         # D-43: the policy lines of the start, after the answer
         policy = vm.sh(
-            *("/usr/bin/log", "show", "--last", "5m", "--style", "compact"),
+            *("/usr/bin/log", "show", "--start", since, "--style", "compact"),
             *("--predicate", 'process == "syspolicyd" OR process == "amfid"'),
             timeout=170,
         ).stdout
@@ -83,9 +102,8 @@ def test_m10_upgrade_open_restarts_the_daemon_once(vm):
         (vm.evidence / "m12-sample.txt").write_text(text or "")
 
     assert w.start_s is not None, f"build 1 did not serve within 300 s: pids {w.pids}"
-    assert old_pid is not None and len(w.pids) == 2, (
-        f"the daemon pid did not change exactly once: {len(w.pids)} pids seen"
-    )
+    assert restarts == 1, f"the daemon started {restarts} times, not once"
+    assert len(w.pids) == 2, f"{len(w.pids)} daemon pids seen, not 2"
     assert w.alert_seen, "the upgrade open showed no alert"
     assert w.alert_ended, "the alert of the upgrade open did not end"
 
@@ -96,22 +114,22 @@ def test_open_finder_opens_the_dashboard(vm):
         pytest.skip("not exercised: the m10 test did not run")
     assert state["line"] is not None, "the open log has no new line"
     assert state["line"] == (True, "/"), f"the open log reads {state['line']}"
-    shots = vm.evidence / "screens"
-    assert state["dashboard"].startswith("screenshot withheld") or (
-        (shots / state["dashboard"]).stat().st_size > 0
-    ), "no dashboard screenshot"
+    note = state["dashboard"]
+    if note != WITHHELD_KEY:  # D-41: a page key withholds it; nothing else may
+        assert note.endswith(".png"), f"no dashboard screenshot: {note}"
+        assert (vm.evidence / "screens" / note).stat().st_size > 0, "empty screenshot"
 
 
 def test_m12_start_delay_evidence(vm):
     state = vm.state.get("m12")
     if state is None or state["start_s"] is None:
         pytest.skip("not exercised: the m10 test did not read a start")
-    if state["start_s"] <= SLOW_START_S:  # the bound is LATER than 30 s
-        pytest.skip(f"not available: the start took {state['start_s']:g} s")
+    why = m12_skip(state["start_s"], state["sampled"])
+    if why:
+        pytest.skip(why)
     sample = vm.evidence / "m12-sample.txt"
-    policy = vm.evidence / "m12-policy.txt"
-    assert sample.is_file() and sample.stat().st_size > 0, "the sample file is empty"
-    assert policy.is_file() and policy.stat().st_size > 0, "the policy file is empty"
-    word = m12_word(sample.read_text(), policy.read_text())
+    if not sample.is_file() or sample.stat().st_size == 0:
+        raise HarnessError("sample ran and wrote nothing")  # a tool fault, not the app
+    policy = vm.evidence / "m12-policy.txt"  # no policy line is a fact, not a fault
+    word = m12_word(sample.read_text(), policy.read_text() if policy.is_file() else "")
     (vm.evidence / "m12-word.txt").write_text(word + "\n")
-    assert word in ("yes", "no", "unclear")
