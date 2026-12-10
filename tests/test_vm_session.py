@@ -381,3 +381,38 @@ def test_safari_url_reads_an_error_as_an_empty_url():
         drv.Driver(FakeVm({"osascript": done(rc=1, err="(-1743)")})).safari_url() == ""
     )
     assert drv.Driver(FakeVm({"osascript": done("-\n")})).safari_url() is None
+
+
+# --- the reads of an open (plan 05) -------------------------------------------
+
+
+def test_look_reads_the_pid_the_alert_and_the_build():
+    out = '\tpid = 812\nalert\n{"version": "0.17.0", "build": "ad64a42 T"}\n'
+    vm = FakeVm({"sh -c": done(out)})
+    assert ses.look(vm) == (812, True, "ad64a42 T")
+    assert ses.look(FakeVm({"sh -c": done("\n")})) == (None, False, "")
+    script = vm.calls[0][2]
+    assert "aler[t]" in script and "display alert" not in script  # not the shell
+
+
+def test_watch_open_sees_the_restart_the_alert_and_the_answer(monkeypatch):
+    looks = iter(
+        [(10, False, "old"), (None, True, ""), (11, True, ""), (11, True, "new")]
+        + [(11, False, "new")] * 3
+    )
+    monkeypatch.setattr(ses, "look", lambda vm: next(looks))
+    monkeypatch.setattr(ses, "shot", lambda vm, label: label)
+    monkeypatch.setattr(ses.time, "sleep", lambda s: None)
+    w = ses.watch_open(FakeVm(), "new", ses.time.monotonic(), 10, "m10")
+    assert w.pids == [10, 11] and w.start_s is not None
+    assert w.alert_seen and w.alert_ended and w.sample_pid is None
+
+
+def test_wait_open_line_is_none_when_no_line_comes(monkeypatch):
+    clock = iter(range(0, 1000, 50))
+    monkeypatch.setattr(ses.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(ses.time, "sleep", lambda s: None)
+    assert ses.wait_open_line(FakeVm({"sh -c": done("4\n")}), 4) is None
+    line = "2026-12-10T10:00:00Z dashboard opened /health\n"
+    vm = FakeVm({"sh -c": done("5\n"), "tail": done(line)})
+    assert ses.wait_open_line(vm, 4) == (True, "/health")

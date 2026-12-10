@@ -211,3 +211,24 @@ def test_the_installed_shim_client_passes_the_guard():
         with pytest.raises(AssertionError, match="device guard refused"):
             asyncio.run(client.call_tool(tool, args))
     assert seen == ["doctor", "mail_index_bodies"]
+
+
+def test_m12_word_reads_the_sample_and_the_policy_log():
+    from tests.device.vm.test_10_upgrade_open import m12_word
+
+    py = "  + 12 _PyEval_EvalFrameDefault  (in Python) + 40 [0x1]\n"
+    native = "  + 12 dyld4::prepare  (in dyld) + 8 [0x1]\n"
+    other_py = "  + 12 PyImport_ImportModule  (in Python) + 8 [0x1]\n"
+    policy = "2026-12-10 10:00:00.0 Df syspolicyd[90:1] assessment\n"
+    assert m12_word(py, policy) == "no"
+    assert m12_word(py + native, "") == "no"
+    assert m12_word(native, policy) == "yes"
+    assert m12_word(native, "2026-12-10 amfid[3:1] check\n") == "yes"
+    assert m12_word(native, "") == "unclear"  # no policy line
+    assert m12_word(native + other_py, policy) == "unclear"  # Python, not the eval
+    assert m12_word("", policy) == "unclear"  # an empty sample
+    assert m12_word("Binary Images:\n 0x1 - 0x2 Python\n", policy) == "unclear"
+    tail = "  + 9 _TAIL_CALL_CALL.llvm.34  (in macos-apps-mcp) + 8 [0x1]\n"
+    assert m12_word(tail, policy) == "no"  # the 3.14 tail-call interpreter
+    vector = "  + 9 _PyEval_Vector  (in macos-apps-mcp) + 8 [0x1]\n"
+    assert m12_word(native + vector, policy) == "no"
