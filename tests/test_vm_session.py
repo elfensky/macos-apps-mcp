@@ -256,8 +256,8 @@ def test_screenshot_with_no_key_lands_in_the_evidence(shots, tmp_path):
 @pytest.mark.parametrize(
     "urls",
     [
-        ["http://127.0.0.1:1/key?k=x"],  # the redirect never came
-        ["http://127.0.0.1:1/health", "http://127.0.0.1:1/key?k=x"],  # key after
+        ["http://127.0.0.1:1/key?to=/health"],  # the redirect never came
+        ["http://127.0.0.1:1/health", "http://127.0.0.1:1/key?to=/health"],  # key after
         ["", ""],  # an unread URL fails closed
     ],
 )
