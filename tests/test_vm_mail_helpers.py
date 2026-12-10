@@ -191,46 +191,75 @@ PS_QUICK_LOOK = (
 )
 
 
-def test_mail_extensions_count_only_the_named_bundles():
-    assert mh.mail_extensions(PS_CACHE_ONLY) == 0
-    assert mh.mail_extensions(f"{MAIL_APP}/MacOS/Mail\n") == 0
-    assert mh.mail_extensions(PS_QUICK_LOOK) == 1
-    other = "/tmp/MailShareExtension\n"  # the name outside Mail's bundle
-    assert mh.mail_extensions(other) == 0
-    both = PS_QUICK_LOOK + f"{MAIL_APP}/PlugIns/MailShareExtension.appex/x\n"
-    assert mh.mail_extensions(both) == 2
+PS_SHARE_STORAGE = (
+    PS_CACHE_ONLY + f"{MAIL_APP}/PlugIns/MailShareExtension.appex/Contents/MacOS/"
+    f"MailShareExtension\n{MAIL_APP}/PlugIns/MailStorageManagement.appex/Contents/"
+    "MacOS/MailStorageManagement\n"
+)
 
 
-def test_with_only_mail_cache_delete_quick_look_runs(monkeypatch):
-    monkeypatch.setattr(mh.time, "sleep", lambda s: None)
-    started = []
+def test_only_the_quick_look_extension_counts():
+    assert mh.quick_look_procs(PS_CACHE_ONLY) == 0
+    assert mh.quick_look_procs(f"{MAIL_APP}/MacOS/Mail\n") == 0
+    assert mh.quick_look_procs(PS_SHARE_STORAGE) == 0  # they run, but do not count
+    assert mh.quick_look_procs(PS_QUICK_LOOK) == 1
+    other = "/tmp/MailQuickLookExtension\n"  # the name outside Mail's bundle
+    assert mh.quick_look_procs(other) == 0
 
+
+def _ql_vm(running: str, starts: bool, started: list):
     def answer(cmd):
         if cmd[0] == "/bin/ps":
-            return 0, PS_QUICK_LOOK if started else PS_CACHE_ONLY
+            return 0, running + (PS_QUICK_LOOK if started and starts else "")
         if cmd[:2] == ("sh", "-c") and "qlmanage -p" in cmd[2]:
             started.append(cmd[2])
             return 0, ""
         raise AssertionError(cmd)
 
-    vm = ScriptVm(answer)
-    assert mh.start_mail_extension(vm) == 1
+    return ScriptVm(answer)
+
+
+@pytest.mark.parametrize("running", [PS_CACHE_ONLY, PS_SHARE_STORAGE])
+def test_quick_look_is_started_when_it_does_not_run(monkeypatch, running):
+    monkeypatch.setattr(mh.time, "sleep", lambda s: None)
+    started = []
+    assert mh.start_quick_look(_ql_vm(running, True, started)) == 1
     assert len(started) == 1
     assert "/guest/home/acceptance/fixtures/test-original.eml" in started[0]
 
 
-def test_no_extension_starts_reads_zero(monkeypatch):
+def test_quick_look_that_cannot_start_reads_zero(monkeypatch):
     clock = iter(range(0, 1000, 5))
     monkeypatch.setattr(mh.time, "monotonic", lambda: float(next(clock)))
     monkeypatch.setattr(mh.time, "sleep", lambda s: None)
-    vm = ScriptVm(lambda cmd: (0, PS_CACHE_ONLY if cmd[0] == "/bin/ps" else ""))
-    assert mh.start_mail_extension(vm) == 0
+    started = []
+    assert mh.start_quick_look(_ql_vm(PS_SHARE_STORAGE, False, started)) == 0
+    assert len(started) == 1  # tried once, never counted the other two
+
+
+def test_m13_not_exercised_names_the_quick_look_extension():
+    from tests.device.vm import test_30_mail_closed as t30
+
+    assert t30.NOT_RUN == "not exercised: the Quick Look extension did not run"
 
 
 def test_a_failed_ps_is_a_harness_error():
     vm = ScriptVm(lambda cmd: (255, ""))
     with pytest.raises(HarnessError):
-        mh.read_extensions(vm)
+        mh.read_quick_look(vm)
+
+
+def test_call_stamps_the_connect_before_the_tool_call(monkeypatch):
+    seen = []
+
+    class Rec(FakeGuard):
+        async def call(self, tool, **args):
+            seen.append((dict(stamps), args))  # the stamp is set before the call
+            return False, {}, "", 0.1
+
+    stamps = {}
+    mh.call(Rec([]), "drafts", 5, stamps=stamps, limit=1)
+    assert seen == [({"connect": stamps["connect"]}, {"limit": 1})]
 
 
 @pytest.mark.parametrize(("rc", "runs"), [(0, True), (1, False)])

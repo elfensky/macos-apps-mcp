@@ -30,8 +30,8 @@ from tests.device.vm.mail_helpers import (
     names_mail,
     open_mail,
     quit_mail,
-    read_extensions,
-    start_mail_extension,
+    read_quick_look,
+    start_quick_look,
     tcc_prompts,
     wait_after_write,
     wrote,
@@ -41,6 +41,7 @@ from tests.device.vm.session import ensure_installed, positive_control
 pytestmark = [pytest.mark.device, pytest.mark.vm]
 
 SCRATCH = "VMTEST-SCRATCH"
+NOT_RUN = "not exercised: the Quick Look extension did not run"
 
 
 def _kind(text: str) -> str:
@@ -69,18 +70,18 @@ def test_m13_mail_closed_tools_answer_by_bundle_id(vm, guard):
 
     quit_mail(vm)
     try:
-        # A17: one of Mail's named extensions runs (a Quick Look preview starts it)
-        if start_mail_extension(vm) == 0:
-            pytest.skip("not exercised: no Mail extension ran")
+        # D-44, A17: MailQuickLookExtension runs (a Quick Look preview starts it)
+        if start_quick_look(vm) == 0:
+            pytest.skip(NOT_RUN)
         if mail_running(vm):
             raise HarnessError("Mail started during the Quick Look preview")
         since = guest_time(vm)
 
         # the read with Mail closed, the extension read back right before it
-        ext = read_extensions(vm)
+        ext = read_quick_look(vm)
         if ext == 0:
-            pytest.skip("not exercised: no Mail extension ran")
-        lines.append(f"mail extension processes: {ext}")
+            pytest.skip(NOT_RUN)
+        lines.append(f"quick look extension processes: {ext}")
         is_error, _data, text, secs = call(guard, "drafts", 120)
         lines.append(f"drafts: {'error ' + _kind(text) if is_error else 'ok'} {secs}s")
         assert not is_error or names_mail(text), (
