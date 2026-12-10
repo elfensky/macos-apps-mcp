@@ -304,14 +304,9 @@ def down(name: str, keep: bool = False) -> None:
 def start_apps(dest: str) -> None:
     """doctor reads a closed Automation app as `not_running`, so not 12 of 12
     (spike 012; Notes, Messages and Music too, 2026-12-10)."""
-    for bundle in (
-        "com.apple.mail",
-        "com.apple.AddressBook",
-        "com.apple.Notes",
-        "com.apple.MobileSMS",
-        "com.apple.Music",
-        "com.apple.Safari",
-    ):
+    from macos_apps_mcp.runtime import BUNDLE_IDS
+
+    for bundle in BUNDLE_IDS.values():
         sh(dest, "open", "-g", "-b", bundle)
     time.sleep(10)
 

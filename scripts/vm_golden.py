@@ -601,10 +601,11 @@ def conf_apply(g: Guest, c: Ctx) -> None:
     g.do("sudo", "-n", "mkdir", "-p", DOVECOT_DIR)
     g.put(DOVECOT_CONF, fixture("dovecot.conf"), sudo=True)
     g.put(DOVECOT_USERS, users_text(c), sudo=True)
-    g.do("sudo", "-n", f"{OPT}/opt/dovecot/bin/doveconf", "-n", "-c", DOVECOT_CONF)
-    # a running dovecot keeps the old config: unload it, dovecot-daemon loads it again
+    # a running dovecot keeps the old config: unload it BEFORE the config check, so a
+    # bad config leaves no daemon (dovecot-daemon then fails) and a good one reloads
     unload = "sudo -n launchctl bootout system/test.vm.dovecot 2>/dev/null; true"
     g.do("sh", "-c", unload)
+    g.do("sudo", "-n", f"{OPT}/opt/dovecot/bin/doveconf", "-n", "-c", DOVECOT_CONF)
 
 
 def _imap_ready(g: Guest) -> bool:
@@ -726,7 +727,7 @@ def gatekeeper_apply(g: Guest, c: Ctx) -> None:
 
 # macOS 27 removes AutomaticCheckEnabled after each boot (seen 2026-12-10); the other
 # three keys hold, and a check with no download and no install changes nothing
-HELD_UPDATE_KEYS = UPDATE_KEYS[1:]
+HELD_UPDATE_KEYS = tuple(k for k in UPDATE_KEYS if k != "AutomaticCheckEnabled")
 
 
 def updates_check(g: Guest, c: Ctx) -> bool:
