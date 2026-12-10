@@ -678,11 +678,11 @@ Plans:
 - [x] 05.13-04-PLAN.md — The scaffold: the `vm` marker, the Guard `vm` profile, the driver, the probe kept as a helper, a smoke test
 
 **Wave 3** *(blocked on Wave 2)*
-- [ ] 05.13-05-PLAN.md — The open checks as `vm` tests: M10, M11, M12, Dock and Spotlight, first open, open again
-- [ ] 05.13-06-PLAN.md — The Mail checks as `vm` tests: M13 to M17, with the Drafts reads at +2 and +15 min
+- [x] 05.13-05-PLAN.md — The open checks as `vm` tests: M10, M11, M12, Dock and Spotlight, first open, open again
+- [x] 05.13-06-PLAN.md — The Mail checks as `vm` tests: M13 to M17, with the Drafts reads at +2 and +15 min
 
 **Wave 4** *(blocked on Wave 3)*
-- [ ] 05.13-07-PLAN.md — The private checks hook (one word in the record, `--require-private`) and the harness as a step in `docs/RELEASING.md`
+- [x] 05.13-07-PLAN.md — The private checks hook (one word in the record, `--require-private`) and the harness as a step in `docs/RELEASING.md`
 
 **Wave 5** *(blocked on Wave 4)*
 - [ ] 05.13-08-PLAN.md — The first full run on public builds: it proves the harness, it is not the release gate
@@ -796,7 +796,7 @@ Plan summaries record implemented work; they do not prove current-build acceptan
 | 05.2. Bug Fixes — every open bug before Phase 6 (INSERTED) | 20/20 | Complete    | 2026-11-19 |
 | 05.6. Bug Fixes — Notes write safety, system folders, #497, #471, #521, #540, #556 (INSERTED) | 4/4 planned implementations | In progress; remaining bugs and acceptance open | - |
 | 05.12. Bug Fixes — the app after an upgrade, advisories, review defects (INSERTED) | 10/12; PR #584 merged without a plan | In progress; #568, the two advisories and #585 open; #572 and #581 open for their remaining parts | - |
-| 05.13. VM acceptance harness (INSERTED) | 4/8 | In Progress | - |
+| 05.13. VM acceptance harness (INSERTED) | 7/8 | In Progress | - |
 | 05.10. Tool surface — rubric, verb_noun, error codes (INSERTED) | 0/TBD | Not started | - |
 | 05.3. Feedback — problem reports (INSERTED) | 0/TBD | Not started | - |
 | 05.11. Paged reads — cursor (INSERTED) | 0/TBD | Not started | - |
