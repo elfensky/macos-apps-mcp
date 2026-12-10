@@ -801,6 +801,42 @@ def music_apply(g: Guest, c: Ctx) -> None:
     g.do("touch", f"{c.home}/acceptance/music-track.done")
 
 
+# The SMTP server of each test account: Mail's account sheet stored the typed
+# `127.0.0.1 port 25` as the host `127.0.0.1:25` with port 0, and Mail then greets
+# postfix, quits and keeps every message in the Outbox (05.13-06, 2026-12-10).
+SMTP_HOST, SMTP_PORT = "127.0.0.1", 25
+SMTP_SET = (
+    'tell application id "com.apple.mail"\n'
+    "  repeat with s in smtp servers\n"
+    f'    set server name of s to "{SMTP_HOST}"\n'
+    f"    set port of s to {SMTP_PORT}\n"
+    "  end repeat\nend tell"
+)
+SMTP_READ = (
+    'tell application id "com.apple.mail" to get {server name, port} of every '
+    "smtp server"
+)
+
+
+def smtp_problem(text: str | None) -> str | None:
+    """`text` is SMTP_READ's answer: the hosts, then the ports. None when every SMTP
+    server is SMTP_HOST on SMTP_PORT."""
+    words = [w.strip() for w in (text or "").split(",")]
+    half = len(words) // 2
+    hosts, ports = words[:half], words[half:]
+    if not half or set(hosts) != {SMTP_HOST} or set(ports) != {str(SMTP_PORT)}:
+        return f"an SMTP server of Mail is not {SMTP_HOST} port {SMTP_PORT}"
+    return None
+
+
+def smtp_check(g: Guest, c: Ctx) -> bool:
+    return smtp_problem(g.out("osascript", "-e", SMTP_READ, timeout=90)) is None
+
+
+def smtp_apply(g: Guest, c: Ctx) -> None:
+    g.do("osascript", "-e", SMTP_SET, timeout=90)
+
+
 def owned_manifest(g: Guest, c: Ctx) -> dict:
     return {
         "image": GOLDEN,
@@ -844,6 +880,7 @@ def steps(c: Ctx) -> list[Step]:
         Step("reminder-list", list_check, list_apply),
         Step("calendar", calendar_check, calendar_apply),
         Step("music-track", music_check, music_apply, sitting=True),
+        Step("smtp", smtp_check, smtp_apply, sitting=True),
         Step("manifest", manifest_check, manifest_apply),
     ]
 
