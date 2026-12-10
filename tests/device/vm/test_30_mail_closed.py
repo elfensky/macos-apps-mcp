@@ -22,11 +22,16 @@ from tests.device.vm.driver import Driver, _as
 from tests.device.vm.mail_helpers import (
     MAIL,
     call,
+    drafts_rows,
+    guest_rc,
     guest_time,
     mail_running,
     must_call,
+    names_mail,
     open_mail,
     quit_mail,
+    read_extensions,
+    start_mail_extension,
     tcc_prompts,
     wait_after_write,
     wrote,
@@ -36,16 +41,6 @@ from tests.device.vm.session import ensure_installed, positive_control
 pytestmark = [pytest.mark.device, pytest.mark.vm]
 
 SCRATCH = "VMTEST-SCRATCH"
-MAIL_APP = "/System/Applications/Mail.app/"
-QL_FILE = "acceptance/fixtures/test-original.eml"  # under the guest home
-
-
-def _ext_procs(vm) -> int:
-    """Processes from inside Mail's bundle that are not Mail itself."""
-    out = vm.sh("/bin/ps", "-axww", "-o", "comm=", timeout=30).stdout or ""
-    paths = [ln.strip() for ln in out.splitlines()]
-    main = MAIL_APP + "Contents/MacOS/"
-    return sum(1 for p in paths if p.startswith(MAIL_APP) and not p.startswith(main))
 
 
 def _kind(text: str) -> str:
@@ -60,8 +55,7 @@ def _kind(text: str) -> str:
 
 
 def _scratch_rows(guard) -> list[dict]:
-    rows = must_call(guard, "drafts", 120).get("results") or []
-    return [r for r in rows if SCRATCH in str(r.get("subject") or "")]
+    return [r for r in drafts_rows(guard) if SCRATCH in str(r.get("subject") or "")]
 
 
 def test_m13_mail_closed_tools_answer_by_bundle_id(vm, guard):
@@ -74,28 +68,26 @@ def test_m13_mail_closed_tools_answer_by_bundle_id(vm, guard):
     positive_control("Mail open: drafts() answers", lambda: must_call(guard, "drafts"))
 
     quit_mail(vm)
-    if _ext_procs(vm) == 0:  # A17: a Quick Look preview starts Mail's extension
-        vm.sh(
-            "sh",
-            "-c",
-            f'qlmanage -p "$HOME/{QL_FILE}" >/dev/null 2>&1 </dev/null & sleep 5',
-            timeout=60,
-        )
     try:
-        if _ext_procs(vm) == 0:
-            pytest.skip("not exercised: no Mail extension process ran")
+        # A17: one of Mail's named extensions runs (a Quick Look preview starts it)
+        if start_mail_extension(vm) == 0:
+            pytest.skip("not exercised: no Mail extension ran")
         if mail_running(vm):
             raise HarnessError("Mail started during the Quick Look preview")
         since = guest_time(vm)
 
-        # the read with Mail closed
+        # the read with Mail closed, the extension read back right before it
+        ext = read_extensions(vm)
+        if ext == 0:
+            pytest.skip("not exercised: no Mail extension ran")
+        lines.append(f"mail extension processes: {ext}")
         is_error, _data, text, secs = call(guard, "drafts", 120)
         lines.append(f"drafts: {'error ' + _kind(text) if is_error else 'ok'} {secs}s")
-        assert not is_error or "Mail" in text, (
+        assert not is_error or names_mail(text), (
             f"drafts() with Mail closed refused without naming Mail: {_kind(text)}"
         )
     finally:
-        vm.sh("pkill", "-x", "qlmanage", timeout=30)
+        guest_rc(vm.sh("pkill", "-x", "qlmanage", timeout=30), "pkill qlmanage")
 
     # one scratch draft to the own address, deleted by its exact id
     subject = f"{guard.marker} {SCRATCH}"
@@ -132,7 +124,7 @@ def test_m13_mail_closed_tools_answer_by_bundle_id(vm, guard):
         wrote(vm)
         assert not is_error, f"delete_draft failed: {_kind(text)}"
     wait_after_write(vm)  # D-15: the delete's return + 120 s
-    rows = must_call(guard, "drafts", 120).get("results") or []
+    rows = drafts_rows(guard)
     left = [r for r in rows if r.get("id") in ids or SCRATCH in str(r.get("subject"))]
     lines.append(f"scratch: created={len(ids)} left={len(left)}")
     assert not left, "the scratch draft is still in Drafts at the delete + 120 s"
