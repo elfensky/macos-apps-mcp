@@ -25,6 +25,7 @@ gate pass. `--results-from` prints the mapped lines of a JUnit file and touches 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import re
 import signal
@@ -158,8 +159,10 @@ def results(junit_text: str) -> tuple[dict[str, str], str | None]:
                 harness = public_line(f"{name} did not pass: {value}")
             continue
         values[key].append(value)
-    if harness is None and not any(values.values()):
-        harness = "no key test ran"  # a smoke alone is not an acceptance run
+    ran = any(v == "passed" or v.startswith("failed") for v in sum(values.values(), []))
+    if harness is None and not ran:
+        # a smoke alone, or only skipped key cases, is not an acceptance run
+        harness = "no key test ran"
     lines = {k: _key_value(v) for k, v in values.items()}
     return settle(lines, harness), harness
 
@@ -301,7 +304,7 @@ def on_signal(signum, frame) -> None:
     if child is not None and child.poll() is None:
         child.terminate()
     if first and not _STATE["cleanup"]:
-        raise HarnessError(INTERRUPTED)
+        raise vm_tart.Interrupted(INTERRUPTED)
 
 
 def _out(argv: list[str], what: str, timeout: int = 300) -> str:
@@ -530,6 +533,7 @@ def run(args: argparse.Namespace) -> int:
     finally:
         _STATE["cleanup"] = True  # from here a signal is recorded, never raised
         ended = now_text()
+        harness = harness or _STATE["reason"]  # an interrupt keeps the clone
         if name is not None:  # the clone first: a failed record must not strand it
             try:
                 vm_tart.down(name, keep=args.keep or harness is not None)
@@ -540,10 +544,13 @@ def run(args: argparse.Namespace) -> int:
         if record is not None:
             try:
                 write_record(record, lines, builds, started, ended, harness)
-                print(f"record: {record}")  # operator output, never recorded
             except OSError as exc:
                 harness = harness or f"the record was not written: {type(exc).__name__}"
-        print(harness_line(harness))
+            else:  # a stdout error is not a record error
+                with contextlib.suppress(OSError):
+                    print(f"record: {record}")  # operator output, never recorded
+        with contextlib.suppress(OSError):
+            print(harness_line(harness))
     return exit_code(settle(lines, harness), harness)
 
 
