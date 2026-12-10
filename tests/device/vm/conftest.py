@@ -56,4 +56,6 @@ def guard(_vm_gate, device_socket, vm) -> Guard:
     MACOS_APPS_DEVICE_SSH. A missing socket is a harness error, never a skip."""
     if not device_socket.exists():
         raise HarnessError("no daemon socket was forwarded from the VM")
-    return Guard(device_socket, MARKER, vm_golden.TEST_ADDRESS, HOST)
+    g = Guard(device_socket, MARKER, vm_golden.TEST_ADDRESS, HOST)
+    g.owned.vm = True  # the vm profile of `refusal`: only here, never on a real Mac
+    return g
