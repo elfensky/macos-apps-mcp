@@ -19,11 +19,11 @@ from scripts.vm_tart import APP, HarnessError, public_line
 from tests.device.vm.driver import Driver
 from tests.device.vm.probe_run import no_probe_running
 from tests.device.vm.session import (
+    SHIM_INIT_S,
     UPGRADE_WAIT_S,
     build_stamp,
     daemon_pid,
     ensure_installed,
-    guest_now,
     installed_shim,
     open_log_count,
     stage_app,
@@ -38,20 +38,25 @@ ARGS = {"rebuild": True}
 CALL_BOUND_S = 600  # client side only
 ENDED = "daemon connection ended without a result"
 RISK = "MAY HAVE COMPLETED"
+CONNECT_S = 2.0  # a refused connect answers in about 0.1 s; a longer call was in flight
 
 
-def m11_reading(error: str, returned: list[tuple[float, float]], t0: float):
-    """What the first error of the loop shows. `returned`: (seconds, end time) of each
-    call that returned; `t0`: the time of the open (both monotonic).
+def m11_reading(error: str, ran: float, returned: list[tuple[float, float]], t0: float):
+    """What the first error of the loop shows. `ran`: how long that call ran;
+    `returned`: (seconds, end time) of each call that returned; `t0`: the time of the
+    open (both monotonic).
 
-    None: the uncertain-outcome text, M11 goes on to its reads. A skip reason: the
-    error is a plain refusal and a call returned after the open, so the daemon
-    finished that call in its graceful stop on SIGTERM; launchd sends SIGKILL only
-    after the exit timeout (5 s in the clone), and a call that ends within it has a
-    definite result, not the uncertain one. A HarnessError: anything else, as a
-    refusal with no call ending after the open is the restart between two calls."""
+    None: the uncertain-outcome text, M11 goes on to its reads. `failed: ...`: the
+    call was in flight (it ran past a connect) and ended without that text, the
+    regression M11 exists to catch. A `not exercised` reason: a refusal at connect
+    after a call that returned after the open, so the daemon finished that call in
+    its graceful stop on SIGTERM (launchd sends SIGKILL only after the exit timeout,
+    5 s in the clone), a definite result. A HarnessError: a refusal at connect with
+    no call ending after the open, the restart between two calls."""
     if ENDED in error and RISK in error:
         return None
+    if ran > CONNECT_S:
+        return "failed: the call in flight ended without the uncertain-outcome text"
     if returned and returned[-1][1] > t0:
         ran = returned[-1][0]
         return (
@@ -59,6 +64,24 @@ def m11_reading(error: str, returned: list[tuple[float, float]], t0: float):
             f"(graceful stop, {ran:.0f} s)"
         )
     raise HarnessError("the restart landed between two calls")
+
+
+def _served(guard) -> int:
+    """How many TOOL calls the daemon has served, from `usage()` (its usage log:
+    `AuditMiddleware` writes one line at the start of every call)."""
+    is_error, data, _text_, _secs = guard.run("usage")
+    if is_error or not isinstance(data, dict):
+        raise HarnessError("usage() returned an error")
+    return next((e["count"] for e in data.get("tools", []) if e["tool"] == TOOL), 0)
+
+
+def replays(before: int, after: int, sent: int) -> int:
+    """The calls the daemon served past the `sent` ones the loop made: a replay.
+    Fewer served than sent means the count is broken, not a pass."""
+    extra = after - before - sent
+    if extra < 0:
+        raise HarnessError("the usage log counts fewer calls than the loop sent")
+    return extra
 
 
 def _text(result) -> str:
@@ -90,7 +113,12 @@ def test_m11_uncertain_outcome_names_the_risk_and_replays_nothing(vm, guard):
 
     async def run():
         async with installed_shim(vm, guard.owned) as client:
-            await client.list_tools()
+            try:
+                await asyncio.wait_for(client.list_tools(), SHIM_INIT_S)
+            except TimeoutError:
+                raise HarnessError(
+                    "the installed shim did not list its tools"
+                ) from None
             t = time.monotonic()
             try:  # D-40: the control, with no restart, returns a result
                 r = await client.call_tool(
@@ -122,14 +150,14 @@ def test_m11_uncertain_outcome_names_the_risk_and_replays_nothing(vm, guard):
     def open_build2() -> dict:
         old_pid = daemon_pid(vm)
         before = open_log_count(vm)
-        since = guest_now(vm, "%Y-%m-%dT%H:%M:%S")  # audit time stamps are local
         no_probe_running(vm)
         t0 = time.monotonic()
         Driver(vm).finder_open(APP)
         w = watch_open(vm, want, t0, old_pid, "m11")
-        return {"t0": t0, "w": w, "before": before, "since": since}
+        return {"t0": t0, "w": w, "before": before}
 
     runs: list[tuple[float, float]] = []
+    served = _served(guard)
     opened, error = asyncio.run(run())
     w = opened["w"]
     line = wait_open_line(vm, opened["before"]) if w.start_s is not None else None
@@ -143,7 +171,9 @@ def test_m11_uncertain_outcome_names_the_risk_and_replays_nothing(vm, guard):
         f"error: {head}\nran_s: {ran:.1f}\nafter_open_s: {after:.1f}\n"
         f"returned_calls_s: {calls}\nlast_return_after_open_s: {last_end}\n"
     )
-    why = m11_reading(error, runs, opened["t0"])
+    why = m11_reading(error, ran, runs, opened["t0"])
+    if why and why.startswith("failed: "):
+        raise AssertionError(why.removeprefix("failed: "))
     if why:
         pytest.skip(why)
     assert w.start_s is not None, "build 2 did not serve within 300 s"
@@ -152,6 +182,12 @@ def test_m11_uncertain_outcome_names_the_risk_and_replays_nothing(vm, guard):
     )
     assert line is not None, "the open log has no new line"
     assert line == (True, "/"), f"the open log reads {line}"
-    entries = guard.run("audit", since=opened["since"])[1] or []
-    replays = [e for e in entries if isinstance(e, dict) and e.get("tool") == TOOL]
-    assert not replays, f"the audit log holds {len(replays)} {TOOL} entries"
+    # No replay: the usage log counts every call the daemon serves (reads too; the
+    # audit log holds writes only). The daemons served the control, each loop call
+    # that returned and the interrupted one: any more is a replay.
+    after_served, sent = _served(guard), len(runs) + 1
+    (vm.evidence / "m11-replay.txt").write_text(
+        f"served: {after_served - served}\nsent: {sent}\n"
+    )
+    extra = replays(served, after_served, sent)
+    assert extra == 0, f"the daemon served {extra} {TOOL} calls after the restart"

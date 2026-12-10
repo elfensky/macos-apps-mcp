@@ -212,6 +212,17 @@ def daemon_pid(vm: VmSession) -> int | None:
     return int(hit[1]) if hit else None
 
 
+def daemon_runs(vm: VmSession) -> int:
+    """launchd's count of the daemon's starts (`runs = N`): a restart adds one, so
+    two reads count restarts that a pid sampled every 0.5 s can miss."""
+    uid = vm.must("id", "-u")
+    done = vm.sh("launchctl", "print", f"gui/{uid}/{vm_tart.BUNDLE_ID}", timeout=30)
+    hit = re.search(r"^\s*runs = (\d+)\s*$", done.stdout or "", re.M)
+    if not hit:
+        raise HarnessError("launchctl print shows no run count of the daemon")
+    return int(hit[1])
+
+
 def installed_stamp(vm: VmSession) -> str:
     return vm.must("cat", vm_golden.BUILD_STAMP)
 
@@ -244,17 +255,24 @@ def ensure_installed(vm: VmSession, allowed: tuple[str, ...]) -> str:
     for name, stamp in stamps.items():
         # the disk AND the running daemon: a Finder open that did not restart the
         # daemon leaves the new stamp on disk and the old build serving (M10)
-        if stamp == have == serving:
+        if stamp and stamp == have == serving:
             vm.state["installed"] = name
             return name
     name = allowed[0]
     want = stamps[name]
+    if not want:  # an empty stamp would read as served by a daemon with no answer
+        raise HarnessError(f"{name} has no build stamp")
     no_probe_running(vm)  # a live probe would turn the open into a reopen
     stage_app(vm, paths[name])
+    before = open_log_count(vm)
     Driver(vm).finder_open(vm_tart.APP)
     end = time.monotonic() + UPGRADE_WAIT_S
     while time.monotonic() < end:
         if _serving(vm) == want:
+            # the install's own open line: a later open check must not read it, nor
+            # reach this open's process while it still runs (a reopen)
+            if wait_open_line(vm, before) is None:
+                raise HarnessError(f"the open of {name} wrote no open log line")
             vm.state["installed"] = name
             return name
         time.sleep(5)
@@ -289,6 +307,9 @@ class GuardedClient:
         return await self._client.call_tool(tool, args, **kw)
 
 
+SHIM_INIT_S = 60  # the bound of the installed shim's initialize (client side)
+
+
 @contextlib.asynccontextmanager
 async def installed_shim(vm: VmSession, owned: Owned):
     """An MCP client over the INSTALLED shim in the guest (`macos-apps-mcp shim` over
@@ -296,7 +317,7 @@ async def installed_shim(vm: VmSession, owned: Owned):
     opts = [w for o in vm_tart.SSH_OPTIONS for w in ("-o", o)]
     shim = f"{vm.home}/.local/bin/macos-apps-mcp"
     transport = StdioTransport(command="ssh", args=[*opts, vm.dest, shim, "shim"])
-    async with Client(transport) as client:
+    async with Client(transport, init_timeout=SHIM_INIT_S) as client:
         yield GuardedClient(client, owned)
 
 
@@ -332,9 +353,13 @@ _LOOK = (
 )
 
 
-def look(vm: VmSession) -> tuple[int | None, bool, str]:
-    """(daemon pid or None, an alert shows, the build served or "")."""
-    out = vm.sh("sh", "-c", _LOOK, timeout=30).stdout or ""
+def look(vm: VmSession) -> tuple[int | None, bool, str] | None:
+    """(daemon pid or None, an alert shows, the build served or ""); None when the
+    read failed (ssh exits 255 with no output): that is no reading, never "no alert"."""
+    done = vm.sh("sh", "-c", _LOOK, timeout=30)
+    if done.returncode != 0:  # the script ends with `echo`: only ssh fails it
+        return None
+    out = done.stdout or ""
     pid = re.search(r"^\s*pid = (\d+)", out, re.M)
     build = re.search(r'"build"\s*:\s*"([^"]*)"', out)
     alert = re.search(r"^alert$", out, re.M) is not None
@@ -368,7 +393,11 @@ def watch_open(
     sampler: threading.Thread | None = None
     end = t0 + UPGRADE_WAIT_S
     while time.monotonic() < end:
-        pid, alert, build = look(vm)
+        seen = look(vm)
+        if seen is None:
+            time.sleep(0.5)
+            continue
+        pid, alert, build = seen
         now = time.monotonic()
         if pid and pid not in w.pids:
             w.pids.append(pid)
@@ -401,12 +430,21 @@ def _quiet(vm: VmSession, argv: tuple[str, ...]) -> None:
         vm.sh(*argv, timeout=180)  # symbols take long on a loaded host
 
 
+WITHHELD_KEY = "screenshot withheld: page key in the URL"
+WITHHELD_UNREAD = "screenshot withheld: the Safari URL was not readable"
+
+
 def shot(vm: VmSession, label: str) -> str:
     """A screenshot under `screens/`, noted in `screens/index.txt`. A page key in the
     Safari URL withholds it: that is a note, not a failure of the open (D-54)."""
     (vm.evidence / "screens").mkdir(parents=True, exist_ok=True)
     path = screenshot(vm, f"screens/{label}")
-    note = "screenshot withheld: page key in the URL" if path is None else path.name
+    if path is not None:
+        note = path.name
+    elif Driver(vm).safari_url() == "":  # `safari_url` reads an error as ""
+        note = WITHHELD_UNREAD
+    else:
+        note = WITHHELD_KEY
     with (vm.evidence / "screens/index.txt").open("a") as f:
         f.write(f"{label}: {note}\n")
     return note
@@ -434,7 +472,8 @@ def screenshot(vm: VmSession, label: str) -> Path | None:
     (a query), wait up to 10 s for the redirect. The capture lands outside the
     evidence folder; the URL is read again after it, and a key before or after means
     the capture is deleted and None comes back: no crop can be shown to cover the
-    address bar of a Safari window anywhere on the screen. The URL is never stored."""
+    address bar. Only the URL of the FRONT Safari window is read (`safari_url`). The
+    URL is never stored."""
     driver = Driver(vm)
     url = driver.safari_url()
     end = time.monotonic() + 10

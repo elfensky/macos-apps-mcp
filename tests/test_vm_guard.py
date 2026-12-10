@@ -4,6 +4,7 @@ vm test files (Phase 05.13, plan 04). Hermetic: no VM, no daemon."""
 from __future__ import annotations
 
 import ast
+import re
 import subprocess
 from pathlib import Path
 
@@ -239,15 +240,87 @@ def test_m11_reading_tells_a_graceful_stop_from_a_restart_between_calls():
 
     refused = "Error calling tool 'mail_index_bodies': [Errno 61] Connection refused"
     risk = f"{ENDED} — the operation {RISK}; check the audit log"
-    assert m11_reading(risk, [], 100.0) is None  # the real result goes on
-    assert m11_reading(risk, [(6.5, 90.0)], 100.0) is None
-    why = m11_reading(refused, [(6.5, 90.0), (12.4, 108.0)], 100.0)
+    assert m11_reading(risk, 8.0, [], 100.0) is None  # the real result goes on
+    assert m11_reading(risk, 0.1, [(6.5, 90.0)], 100.0) is None
+    why = m11_reading(refused, 0.1, [(6.5, 90.0), (12.4, 108.0)], 100.0)
     assert why == (
         "not exercised: the daemon finished the call before it stopped "
         "(graceful stop, 12 s)"
     )
     for returned in ([], [(6.5, 90.0)]):  # no call ended after the open
         with pytest.raises(HarnessError, match="between two calls"):
-            m11_reading(refused, returned, 100.0)
-    with pytest.raises(HarnessError):  # one phrase alone is not the text
-        m11_reading(ENDED, [], 100.0)
+            m11_reading(refused, 0.1, returned, 100.0)
+    with pytest.raises(HarnessError):  # one phrase alone, at connect
+        m11_reading(ENDED, 0.1, [], 100.0)
+
+
+def test_m11_reading_fails_a_call_in_flight_with_no_risk_text():
+    from tests.device.vm.test_60_uncertain_outcome import ENDED, m11_reading
+
+    failed = "failed: the call in flight ended without the uncertain-outcome text"
+    reset = "Error calling tool 'mail_index_bodies': connection reset"
+    after_open = [(6.5, 90.0), (9.0, 108.0)]  # even after a call that returned
+    assert m11_reading(reset, 8.0, after_open, 100.0) == failed
+    assert m11_reading(reset, 2.1, [], 100.0) == failed  # past the connect bound
+    assert m11_reading(ENDED, 8.0, [], 100.0) == failed  # one phrase is not enough
+
+
+def test_m12_skip_reads_no_evidence_as_not_available():
+    from tests.device.vm.test_10_upgrade_open import m12_skip
+
+    assert m12_skip(30.0, False) == "not available: the start took 30 s"  # not LATER
+    assert m12_skip(12.5, True) == "not available: the start took 12.5 s"
+    assert m12_skip(31.0, False) == (
+        "not available: the start took 31 s, before a sample began"
+    )
+    assert m12_skip(30.5, True) is None
+
+
+def _deploy_rel(name: str) -> str:
+    """The home-relative path of a deploy.py constant, from its SOURCE (the suite
+    patches the live constants to temporary paths)."""
+    src = (ROOT / "macos_apps_mcp/deploy.py").read_text("utf-8")
+    hit = re.search(rf'^{name} = Path\.home\(\) / "([^"]+)"', src, re.M)
+    assert hit, name
+    return hit[1]
+
+
+def test_vm_paths_match_deploy():
+    from tests.device.vm import session
+    from tests.device.vm import test_70_first_open as first
+
+    src = (ROOT / "macos_apps_mcp/deploy.py").read_text("utf-8")
+    assert _deploy_rel("_OPEN_LOG") == session.OPEN_LOG
+    assert _deploy_rel("_SETUP_PENDING_FILE") == first.MARKER
+    assert _deploy_rel("_CLI_LINK") == first.LINK
+    wrapper = re.search(r'^_CLI_WRAPPER = "([^"]+)"', src, re.M)[1]
+    assert f"{vm_tart.APP}/{wrapper}" == first.WRAPPER
+    wait = re.search(r"^_DAEMON_WAIT = (\d+)", src, re.M)[1]
+    assert int(wait) == session.UPGRADE_WAIT_S
+
+
+def test_replays_counts_the_calls_past_the_sent_ones():
+    from tests.device.vm.test_60_uncertain_outcome import replays
+
+    assert replays(40, 47, 7) == 0
+    assert replays(40, 48, 7) == 1  # one replay
+    with pytest.raises(HarnessError, match="fewer calls"):
+        replays(40, 46, 7)
+
+
+def test_served_reads_the_tool_count_from_usage():
+    from tests.device.vm.test_60_uncertain_outcome import TOOL, _served
+
+    class G:
+        def __init__(self, answer):
+            self.answer = answer
+
+        def run(self, tool):
+            assert tool == "usage"
+            return self.answer
+
+    data = {"tools": [{"tool": "x", "count": 9}, {"tool": TOOL, "count": 4}]}
+    assert _served(G((False, data, "", 0.1))) == 4
+    assert _served(G((False, {"tools": []}, "", 0.1))) == 0
+    with pytest.raises(HarnessError):
+        _served(G((True, None, "error", 0.1)))

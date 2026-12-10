@@ -169,11 +169,21 @@ def test_session_must_runs_through_sh():
 @pytest.fixture
 def install(monkeypatch):
     """The stamps on disk and the serving stamp; records the upgrade steps."""
-    st = {"disk": "OLD", "serving": ["OLD"], "steps": []}
+    st = {"disk": "OLD", "serving": ["OLD"], "steps": [], "line": (True, "/")}
+    st["stamps"] = {"build1": "B1", "build2": "B2"}
     monkeypatch.setattr(ses, "installed_stamp", lambda vm: st["disk"])
     monkeypatch.setattr(
-        ses, "build_stamp", lambda vm, p: "B1" if "build1" in p else "B2"
+        ses,
+        "build_stamp",
+        lambda vm, p: st["stamps"]["build1" if "build1" in p else "build2"],
     )
+    monkeypatch.setattr(ses, "open_log_count", lambda vm: 0)
+
+    def line(vm, before, bound=90):
+        st["steps"].append("line")
+        return st["line"]
+
+    monkeypatch.setattr(ses, "wait_open_line", line)
 
     def ident(vm):
         value = st["serving"][0] if len(st["serving"]) == 1 else st["serving"].pop(0)
@@ -204,13 +214,13 @@ def test_ensure_installed_keeps_a_build_that_is_on_disk_and_serving(install):
 def test_ensure_installed_upgrades_when_the_disk_build_is_not_serving(install):
     install.update(disk="B1", serving=["OLD", None, "B1"])
     assert ses.ensure_installed(vm_with_builds(), ("build1",)) == "build1"
-    assert install["steps"] == ["np", "stage", "open"]
+    assert install["steps"] == ["np", "stage", "open", "line"]
 
 
 def test_ensure_installed_upgrades_another_build(install):
     install.update(disk="B2", serving=["B2", "B2", "B1"])  # build2 is not allowed
     assert ses.ensure_installed(vm_with_builds(), ("build1",)) == "build1"
-    assert install["steps"] == ["np", "stage", "open"]
+    assert install["steps"] == ["np", "stage", "open", "line"]
 
 
 def test_ensure_installed_waits_for_the_identity_and_gives_up(install, monkeypatch):
@@ -218,6 +228,40 @@ def test_ensure_installed_waits_for_the_identity_and_gives_up(install, monkeypat
     clock = iter(range(0, 10_000, 100))
     monkeypatch.setattr(ses.time, "monotonic", lambda: next(clock))
     with pytest.raises(HarnessError, match="did not serve within 300 s"):
+        ses.ensure_installed(vm_with_builds(), ("build1",))
+
+
+def test_ensure_installed_needs_the_disk_and_the_daemon(install):
+    install.update(disk="OLD", serving=["B1"])  # serving only: the disk is old
+    assert ses.ensure_installed(vm_with_builds(), ("build1",)) == "build1"
+    assert install["steps"] == ["np", "stage", "open", "line"]
+
+
+def test_ensure_installed_reads_no_answer_as_not_serving(install):
+    # disk only: no answer yet, before the open and in the wait after it
+    install.update(disk="B1", serving=[None, None, "B1", "B1"])
+    assert ses.ensure_installed(vm_with_builds(), ("build1",)) == "build1"
+    assert install["steps"] == ["np", "stage", "open", "line"]
+    assert install["serving"] == ["B1"]  # the wait read on past the empty answer
+
+
+def test_ensure_installed_keeps_the_second_allowed_build(install):
+    install.update(disk="B2", serving=["B2"])
+    vm = vm_with_builds()
+    assert ses.ensure_installed(vm, ("build1", "build2")) == "build2"
+    assert install["steps"] == [] and vm.state["installed"] == "build2"
+
+
+def test_ensure_installed_never_reads_empty_stamps_as_installed(install):
+    install.update(disk="", serving=[None], stamps={"build1": "", "build2": ""})
+    with pytest.raises(HarnessError, match="has no build stamp"):
+        ses.ensure_installed(vm_with_builds(), ("build1",))
+    assert install["steps"] == []
+
+
+def test_ensure_installed_waits_for_its_own_open_line(install):
+    install.update(disk="OLD", serving=["B1"], line=None)
+    with pytest.raises(HarnessError, match="wrote no open log line"):
         ses.ensure_installed(vm_with_builds(), ("build1",))
 
 
@@ -412,7 +456,139 @@ def test_wait_open_line_is_none_when_no_line_comes(monkeypatch):
     clock = iter(range(0, 1000, 50))
     monkeypatch.setattr(ses.time, "monotonic", lambda: next(clock))
     monkeypatch.setattr(ses.time, "sleep", lambda s: None)
-    assert ses.wait_open_line(FakeVm({"sh -c": done("4\n")}), 4) is None
     line = "2026-12-10T10:00:00Z dashboard opened /health\n"
+    # a line is there, but no line past `before`: the earlier open's line
+    assert (
+        ses.wait_open_line(FakeVm({"sh -c": done("4\n"), "tail": done(line)}), 4)
+        is None
+    )
     vm = FakeVm({"sh -c": done("5\n"), "tail": done(line)})
     assert ses.wait_open_line(vm, 4) == (True, "/health")
+
+
+def test_open_log_last_reads_a_not_opened_line():
+    line = "2026-12-10T10:00:00Z dashboard not opened /health\n"
+    assert ses.open_log_last(FakeVm({"tail": done(line)})) == (False, "/health")
+    assert ses.open_log_last(FakeVm({"tail": done("")})) is None
+
+
+def test_look_is_no_reading_when_ssh_fails():
+    assert ses.look(FakeVm({"sh -c": done("", rc=255)})) is None
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """A fake clock: `sleep` and each scripted look move it on."""
+    st = {"t": 0.0, "looks": [], "calls": 0, "sampled": []}
+
+    def look(vm):
+        st["calls"] += 1
+        dt, seen = st["looks"].pop(0) if st["looks"] else (0, None)
+        st["t"] += dt
+        return seen
+
+    def sleep(s):
+        st["t"] += s
+
+    monkeypatch.setattr(ses.time, "monotonic", lambda: st["t"])
+    monkeypatch.setattr(ses.time, "sleep", sleep)
+    monkeypatch.setattr(ses, "look", look)
+    monkeypatch.setattr(ses, "shot", lambda vm, label: label)
+    monkeypatch.setattr(ses, "_quiet", lambda vm, argv: st["sampled"].append(argv))
+    return st
+
+
+def test_watch_open_reads_a_failed_look_as_no_reading(clock):
+    # seen, then only failed reads: the alert never reads as ended
+    clock["looks"] = [(0, (10, False, "old")), (1, (11, True, "new"))]
+    w = ses.watch_open(FakeVm(), "new", 0.0, 10, "m10")
+    assert w.alert_seen and not w.alert_ended and w.start_s == 1.5  # 0.5 s poll + 1 s
+    assert clock["calls"] <= 62  # the 30 s bound after the answer, at 0.5 s a poll
+    assert clock["t"] < 40
+
+
+def test_watch_open_ends_the_alert_only_after_it_was_seen(clock):
+    clock["looks"] = [(0, (10, False, "old")), (1, (11, False, "new"))]
+    w = ses.watch_open(FakeVm(), "new", 0.0, 10, "m10")
+    assert (
+        not w.alert_seen and not w.alert_ended and w.start_s == 1.5
+    )  # 0.5 s poll + 1 s
+    assert clock["calls"] == 2  # no alert: the answer ends the watch
+
+
+def test_watch_open_samples_a_late_new_pid(clock):
+    clock["looks"] = [
+        (0, (10, False, "old")),
+        (31, (11, False, "")),
+        (5, (11, False, "new")),
+    ]
+    w = ses.watch_open(FakeVm(), "new", 0.0, 10, "m12", sample_to="/g/s.txt")
+    assert w.sample_pid == 11
+    assert clock["sampled"] == [
+        ("sudo", "-n", "sample", "11", "10", "-file", "/g/s.txt")
+    ]
+
+
+@pytest.mark.parametrize(
+    "looks",
+    [
+        [
+            (0, (10, False, "old")),
+            (20, (11, False, "")),
+            (5, (11, False, "new")),
+        ],  # early
+        [
+            (0, (10, False, "old")),
+            (31, (10, False, "")),
+            (5, (11, False, "new")),
+        ],  # old pid
+        [
+            (0, (10, False, "old")),
+            (31, (None, False, "")),
+            (5, (11, False, "new")),
+        ],  # none
+        [(0, (10, False, "old")), (31, (11, False, "new"))],  # the answer came first
+    ],
+)
+def test_watch_open_samples_nothing_else(clock, looks):
+    clock["looks"] = list(looks)
+    w = ses.watch_open(FakeVm(), "new", 0.0, 10, "m12", sample_to="/g/s.txt")
+    assert w.sample_pid is None and clock["sampled"] == [] and w.start_s is not None
+
+
+def test_daemon_runs_reads_the_launchd_count():
+    vm = FakeVm({"id -u": done("501\n"), "launchctl": done("\truns = 3\n\tpid = 9\n")})
+    assert ses.daemon_runs(vm) == 3
+    with pytest.raises(HarnessError, match="run count"):
+        ses.daemon_runs(
+            FakeVm({"id -u": done("501\n"), "launchctl": done("\tpid = 9\n")})
+        )
+
+
+@pytest.mark.parametrize(
+    "path, url, note",
+    [
+        ("s.png", "http://127.0.0.1:1/health", "s.png"),
+        (None, "http://127.0.0.1:1/key?to=/health", ses.WITHHELD_KEY),
+        (None, "", ses.WITHHELD_UNREAD),  # an osascript error is not a key
+    ],
+)
+def test_shot_notes_what_it_kept(monkeypatch, tmp_path, path, url, note):
+    vm = FakeVm(evidence=tmp_path)
+    monkeypatch.setattr(ses, "screenshot", lambda vm, label: path and tmp_path / path)
+    monkeypatch.setattr(drv.Driver, "safari_url", lambda self: url)
+    assert ses.shot(vm, "m10-open-finder") == note
+    assert (tmp_path / "screens/index.txt").read_text() == f"m10-open-finder: {note}\n"
+
+
+@pytest.mark.parametrize(
+    "urls", [["http://127.0.0.1:1/health"], ["http://127.0.0.1:1/key?to=/"]]
+)
+def test_screenshot_deletes_its_temporary_folder(shots, tmp_path, monkeypatch, urls):
+    tmp = tmp_path / "t"
+    monkeypatch.setattr(
+        ses.tempfile, "mkdtemp", lambda prefix: (tmp.mkdir(), str(tmp))[1]
+    )
+    shots["urls"] = urls
+    ses.screenshot(FakeVm(evidence=tmp_path / "ev"), "s1")
+    assert not tmp.exists()
