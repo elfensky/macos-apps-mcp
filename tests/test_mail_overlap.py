@@ -47,12 +47,13 @@ def parse(raw):
 
 
 mi.parse_emlx = parse
-errors = []
+errors, results = [], {}
 
 
 def build(rebuild):
     try:
-        mi.build_body_index(mail_root=root, fts_db=db, rebuild=rebuild)
+        res = mi.build_body_index(mail_root=root, fts_db=db, rebuild=rebuild)
+        results[threading.current_thread().name] = res
     except Exception as e:
         errors.append(repr(e))
 
@@ -88,6 +89,7 @@ print(json.dumps({
     "errors": errors,
     "integrity": conn.execute("PRAGMA integrity_check").fetchone()[0],
     "rows": conn.execute("SELECT count(*) FROM bodies").fetchone()[0],
+    "b_indexed": results.get("B", {}).get("indexed"),
 }))
 """
 
@@ -172,7 +174,15 @@ def test_body_index_overlap_ends_clean(tmp_path, mode):
     if mode in ("rr", "rn", "rs"):  # a rebuild needs an index to clear
         mail_index.build_body_index(mail_root=root, fts_db=db)
     out = _run_child(_CHILD_BODIES, mode, str(root), str(db), "10")
-    assert out == {"errors": [], "integrity": "ok", "rows": _N_BODIES}
+    # Ordering: a waiting plain build skips every current file; a waiting rebuild
+    # clears and indexes every file again, because it was asked for.
+    b_indexed = {"rr": _N_BODIES, "nr": _N_BODIES, "rn": 0, "nn": 0, "rs": None}[mode]
+    assert out == {
+        "errors": [],
+        "integrity": "ok",
+        "rows": _N_BODIES,
+        "b_indexed": b_indexed,
+    }
 
 
 def test_body_rebuild_keeps_the_file_a_reader_holds(tmp_path):
@@ -280,3 +290,74 @@ def test_message_id_build_lock_wait_ends_in_native_error(tmp_path, monkeypatch, 
         mail_ids._BUILD_LOCK.release()
     records = [r for r in caplog.records if r.name == "macos_apps_mcp"]
     assert [r.levelno for r in records] == [logging.INFO]
+
+
+def test_message_id_build_releases_the_lock_after_an_error(tmp_path, monkeypatch):
+    index, side = _ids_tree(tmp_path, 3)
+
+    def boom(f):
+        raise RuntimeError("read failed")
+
+    with monkeypatch.context() as m:
+        m.setattr(mail_ids, "_read_message_id", boom)
+        with pytest.raises(RuntimeError, match="read failed"):
+            mail_ids.build(index, sidecar_db=side)
+    assert not mail_ids._BUILD_LOCK.locked()
+    assert mail_ids.build(index, sidecar_db=side)["harvested"] == 3
+
+
+def test_message_id_reader_sees_the_old_mapping_during_a_rebuild(tmp_path, monkeypatch):
+    # The clear shares the harvest transaction: a reader between the clear and the
+    # commit still sees the old complete mapping and its high-water mark.
+    index, side = _ids_tree(tmp_path, 20)
+    mail_ids.build(index, sidecar_db=side)
+    real, seen = mail_ids._read_message_id, []
+
+    def read(f):
+        r = sqlite3.connect(f"file:{side}?mode=ro", uri=True)
+        count = r.execute("SELECT count(*) FROM global_ids").fetchone()[0]
+        r.close()
+        seen.append((count, mail_ids.stored_high_water(side)))
+        return real(f)
+
+    monkeypatch.setattr(mail_ids, "_read_message_id", read)
+    mail_ids.build(index, sidecar_db=side, rebuild=True)
+    assert seen and set(seen) == {(20, 20)}
+
+
+def test_body_clear_is_one_immediate_transaction(tmp_path):
+    root = _mail_tree(tmp_path, 3)
+    db = tmp_path / "mail_fts.sqlite"
+    mail_index.build_body_index(mail_root=root, fts_db=db)
+    conn = mail_index._fts_connect(db)
+    trace = []
+    conn.set_trace_callback(trace.append)
+    mail_index._clear(conn)
+    conn.close()
+    top = [t for t in trace if not t.startswith("--")]
+    # IMMEDIATE: a rebuild in a second process waits on busy_timeout instead of
+    # failing at once with "database is locked" on the read-to-write upgrade.
+    assert top[0].upper().startswith("BEGIN IMMEDIATE")
+    assert top[-1].upper().startswith("COMMIT")
+
+
+def test_body_build_closes_its_connection_when_the_clear_fails(tmp_path, monkeypatch):
+    root = _mail_tree(tmp_path, 1)
+    opened = []
+    real = mail_index._fts_connect
+
+    def connect(db):
+        opened.append(real(db))
+        return opened[-1]
+
+    def boom(conn):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(mail_index, "_fts_connect", connect)
+    monkeypatch.setattr(mail_index, "_clear", boom)
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        mail_index.build_body_index(
+            mail_root=root, fts_db=tmp_path / "mail_fts.sqlite", rebuild=True
+        )
+    with pytest.raises(sqlite3.ProgrammingError):
+        opened[0].execute("SELECT 1")  # closed

@@ -1677,8 +1677,10 @@ def _used_bytes(conn: sqlite3.Connection) -> int:
 
 def _clear(conn: sqlite3.Connection) -> None:
     # One transaction: a reader sees the old index or the empty one, never "no table".
+    # IMMEDIATE takes the write lock up front and waits on busy_timeout; a plain BEGIN
+    # upgrades read to write later and gets BUSY at once in a second process (#685).
     conn.executescript(
-        "BEGIN;"
+        "BEGIN IMMEDIATE;"
         "DROP TABLE IF EXISTS bodies;"
         "CREATE VIRTUAL TABLE bodies USING fts5(message_id UNINDEXED, body);"
         "DELETE FROM indexed_files;"
@@ -1700,7 +1702,8 @@ def build_body_index(
     One build at a time per process (#685): a second call waits for the first, at most
     ``_BUILD_WAIT_S`` s, then raises NativeError. ``rebuild=True`` clears the index in
     place, in one transaction on the build's own connection, and never deletes the
-    file: a reader holding the file sees the old index, then the new one.
+    file. A search sees the old index until the rebuild starts, then a partial index
+    that grows (the build commits per file) until the rebuild ends.
 
     **``.partial.emlx`` does NOT mean "body not downloaded"** — it means the ATTACHMENTS
     were not downloaded. Measured 2026-08-06 over all 22,748 partials on this Mac:
@@ -1741,15 +1744,15 @@ def _build_body_index_locked(
     mail_root: Path, fts_db: Path, rebuild: bool, max_bytes: int
 ) -> dict:
     conn = _fts_connect(fts_db)
-    if rebuild:
-        _clear(conn)
-    seen = {
-        r[0]: (r[1], r[2])
-        for r in conn.execute("SELECT path, mtime, size FROM indexed_files")
-    }
     indexed = skipped = total = 0
     capped = False
     try:
+        if rebuild:
+            _clear(conn)
+        seen = {
+            r[0]: (r[1], r[2])
+            for r in conn.execute("SELECT path, mtime, size FROM indexed_files")
+        }
         for f in sorted(mail_root.rglob("*.emlx")):
             total += 1
             key = str(f)
@@ -1819,13 +1822,7 @@ def _fts_query(raw: str) -> str:
     return " ".join('"' + t.replace('"', '""') + '"' for t in tokens)
 
 
-def fts_search(fts_db: Path, query: str, limit: int = 200) -> list[str]:
-    """Message-IDs whose body matches the FTS query, or [] if the sidecar is absent."""
-    if not fts_db.exists():
-        return []
-    fts_query = _fts_query(query)
-    if not fts_query:
-        return []
+def _fts_select(fts_db: Path, fts_query: str, limit: int) -> list[str]:
     conn = sqlite3.connect(f"file:{fts_db}?mode=ro", uri=True)
     conn.execute("PRAGMA busy_timeout=5000")  # wait out a concurrent build, don't error
     try:
@@ -1843,6 +1840,23 @@ def fts_search(fts_db: Path, query: str, limit: int = 200) -> list[str]:
         return [r[0] for r in rows]
     finally:
         conn.close()
+
+
+def fts_search(fts_db: Path, query: str, limit: int = 200) -> list[str]:
+    """Message-IDs whose body matches the FTS query, or [] if the sidecar is absent."""
+    if not fts_db.exists():
+        return []
+    fts_query = _fts_query(query)
+    if not fts_query:
+        return []
+    try:
+        return _fts_select(fts_db, fts_query, limit)
+    except sqlite3.OperationalError as e:
+        # A search that meets the commit of a rebuild's clear can fail once while the
+        # table is re-declared (#685); a new connection sees the committed state.
+        if "vtable constructor failed" not in str(e):
+            raise
+        return _fts_select(fts_db, fts_query, limit)
 
 
 def body_coverage() -> str:

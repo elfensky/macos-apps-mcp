@@ -360,6 +360,58 @@ def test_fts_search_keeps_other_sqlite_errors(tmp_path):
         mail_index.fts_search(fts, "invoice")
 
 
+def _vtable_error():
+    return sqlite3.OperationalError("vtable constructor failed: bodies")
+
+
+def test_fts_search_retries_once_on_a_vtable_constructor_failure(tmp_path, monkeypatch):
+    # #685: a search that meets the commit of a rebuild's clear fails once; a new
+    # connection sees the committed state.
+    fts = tmp_path / "mail_fts.sqlite"
+    fts.touch()
+    calls = []
+
+    def select(db, query, limit):
+        calls.append(1)
+        if len(calls) == 1:
+            raise _vtable_error()
+        return ["<a@x>"]
+
+    monkeypatch.setattr(mail_index, "_fts_select", select)
+    assert mail_index.fts_search(fts, "invoice") == ["<a@x>"]
+    assert len(calls) == 2
+
+
+def test_fts_search_retries_only_once(tmp_path, monkeypatch):
+    fts = tmp_path / "mail_fts.sqlite"
+    fts.touch()
+    calls = []
+
+    def select(db, query, limit):
+        calls.append(1)
+        raise _vtable_error()
+
+    monkeypatch.setattr(mail_index, "_fts_select", select)
+    with pytest.raises(sqlite3.OperationalError, match="vtable constructor failed"):
+        mail_index.fts_search(fts, "invoice")
+    assert len(calls) == 2
+
+
+def test_fts_search_does_not_retry_other_errors(tmp_path, monkeypatch):
+    fts = tmp_path / "mail_fts.sqlite"
+    fts.touch()
+    calls = []
+
+    def select(db, query, limit):
+        calls.append(1)
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(mail_index, "_fts_select", select)
+    with pytest.raises(sqlite3.OperationalError, match="disk I/O"):
+        mail_index.fts_search(fts, "invoice")
+    assert len(calls) == 1
+
+
 def test_build_body_index_skips_vanished_file(tmp_path, monkeypatch):
     # Mail.app can expunge/rename a .emlx between rglob() enumerating it and us
     # reading it. That must skip the one vanished file, not abort the whole run.
