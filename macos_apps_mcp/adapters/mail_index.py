@@ -9,6 +9,7 @@ import hashlib
 import os
 import platform
 import sqlite3
+import threading
 from email import message_from_bytes
 from html.parser import HTMLParser
 from pathlib import Path
@@ -18,7 +19,7 @@ from urllib.parse import quote
 from ..audit import state_dir
 from ..contracts import Pointer
 from ..errors import AmbiguousTarget, NativeError, SchemaDrift
-from ..runtime import read_via_sqlite
+from ..runtime import log, read_via_sqlite
 from ..text import clean_summary
 from . import mail_ids, mailbox_url
 
@@ -1659,6 +1660,32 @@ def _fts_connect(fts_db: Path) -> sqlite3.Connection:
     return conn
 
 
+# One body-index build at a time per process (#685): two overlapping builds, one of them
+# a rebuild, used to end the daemon (SIGBUS). The wait bound keeps a second caller from
+# hanging a thread-pool thread for ever.
+_BUILD_LOCK = threading.Lock()
+_BUILD_WAIT_S = 900.0
+
+
+def _used_bytes(conn: sqlite3.Connection) -> int:
+    """Bytes the database really uses: ``(page_count - freelist_count) * page_size``.
+    A rebuild clears in place, so the file size no longer says how full the index is."""
+    pages = conn.execute("PRAGMA page_count").fetchone()[0]
+    free = conn.execute("PRAGMA freelist_count").fetchone()[0]
+    return (pages - free) * conn.execute("PRAGMA page_size").fetchone()[0]
+
+
+def _clear(conn: sqlite3.Connection) -> None:
+    # One transaction: a reader sees the old index or the empty one, never "no table".
+    conn.executescript(
+        "BEGIN;"
+        "DROP TABLE IF EXISTS bodies;"
+        "CREATE VIRTUAL TABLE bodies USING fts5(message_id UNINDEXED, body);"
+        "DELETE FROM indexed_files;"
+        "COMMIT;"
+    )
+
+
 def build_body_index(
     *,
     mail_root: Path,
@@ -1667,8 +1694,13 @@ def build_body_index(
     max_bytes: int | None = None,
 ) -> dict:
     """Best-effort FTS body index over EVERY .emlx, ``.partial`` included. Resumable
-    (skips unchanged files), size-capped (stops when fts_db exceeds max_bytes). Never
-    touches Mail's data — reads .emlx at rest, writes only fts_db.
+    (skips unchanged files), size-capped (stops when the used bytes of fts_db reach
+    max_bytes). Never touches Mail's data — reads .emlx at rest, writes only fts_db.
+
+    One build at a time per process (#685): a second call waits for the first, at most
+    ``_BUILD_WAIT_S`` s, then raises NativeError. ``rebuild=True`` clears the index in
+    place, in one transaction on the build's own connection, and never deletes the
+    file: a reader holding the file sees the old index, then the new one.
 
     **``.partial.emlx`` does NOT mean "body not downloaded"** — it means the ATTACHMENTS
     were not downloaded. Measured 2026-08-06 over all 22,748 partials on this Mac:
@@ -1688,9 +1720,29 @@ def build_body_index(
     """
     if max_bytes is None:
         max_bytes = fts_max_bytes()
-    if rebuild and fts_db.exists():
-        fts_db.unlink()
+    if not _BUILD_LOCK.acquire(blocking=False):
+        log.info(
+            "a body-index build is running; this call waits up to %.0f s for it",
+            _BUILD_WAIT_S,
+        )
+        if not _BUILD_LOCK.acquire(timeout=_BUILD_WAIT_S):
+            raise NativeError(
+                "another body-index build is still running in this process; wait for "
+                "it to finish, then call mail_index_bodies again. Do not retry in a "
+                "loop."
+            )
+    try:
+        return _build_body_index_locked(mail_root, fts_db, rebuild, max_bytes)
+    finally:
+        _BUILD_LOCK.release()
+
+
+def _build_body_index_locked(
+    mail_root: Path, fts_db: Path, rebuild: bool, max_bytes: int
+) -> dict:
     conn = _fts_connect(fts_db)
+    if rebuild:
+        _clear(conn)
     seen = {
         r[0]: (r[1], r[2])
         for r in conn.execute("SELECT path, mtime, size FROM indexed_files")
@@ -1736,7 +1788,7 @@ def build_body_index(
             # CREATE VIRTUAL TABLE fts5 schema already occupies more than a few bytes,
             # so checking before the first write would cap the run at zero files
             # indexed instead of stopping once real progress has been recorded.
-            if fts_db.stat().st_size >= max_bytes:
+            if _used_bytes(conn) >= max_bytes:
                 capped = True
                 break
     finally:

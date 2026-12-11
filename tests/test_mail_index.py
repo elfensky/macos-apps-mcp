@@ -246,6 +246,67 @@ def test_build_body_index_size_capped(tmp_path):
     assert res["capped"] is True and res["indexed"] >= 1
 
 
+def _body_tree(tmp_path, n):
+    msgs = tmp_path / "Mail/V10/M"
+    msgs.mkdir(parents=True)
+    for i in range(n):
+        _write_emlx(msgs / f"{i}.emlx", f"<{i}@x>", f"word{i} " * 3000)
+    return tmp_path / "Mail", msgs
+
+
+def test_rebuild_of_a_capped_sidecar_indexes_like_a_fresh_build(tmp_path):
+    # #685: the cap counts USED bytes. A rebuild clears in place, so the file keeps the
+    # size of the old index; a file-size cap would stop the rebuild after one file.
+    root, _ = _body_tree(tmp_path, 12)
+    probe = tmp_path / "probe.sqlite"
+    mail_index.build_body_index(mail_root=root, fts_db=probe, max_bytes=10**9)
+    conn = sqlite3.connect(probe)
+    cap = mail_index._used_bytes(conn) // 2
+    conn.close()
+
+    fresh = tmp_path / "fresh.sqlite"
+    first = mail_index.build_body_index(mail_root=root, fts_db=fresh, max_bytes=cap)
+    assert first["capped"] is True and 1 < first["indexed"] < 12
+
+    full = tmp_path / "full.sqlite"
+    mail_index.build_body_index(mail_root=root, fts_db=full, max_bytes=10**9)
+    again = mail_index.build_body_index(
+        mail_root=root, fts_db=full, rebuild=True, max_bytes=cap
+    )
+    assert again["capped"] is True
+    assert again["indexed"] == first["indexed"]
+
+
+def test_rebuild_of_an_empty_tree_keeps_an_empty_index(tmp_path):
+    root, msgs = _body_tree(tmp_path, 3)
+    fts = tmp_path / "mail_fts.sqlite"
+    mail_index.build_body_index(mail_root=root, fts_db=fts, max_bytes=10**9)
+    inode = fts.stat().st_ino
+    for f in msgs.glob("*.emlx"):
+        f.unlink()
+    res = mail_index.build_body_index(
+        mail_root=root, fts_db=fts, rebuild=True, max_bytes=10**9
+    )
+    assert res["total_emlx"] == 0 and res["indexed"] == 0
+    assert fts.stat().st_ino == inode
+    conn = sqlite3.connect(fts)
+    try:
+        assert conn.execute("SELECT count(*) FROM bodies").fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM indexed_files").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_rebuild_without_a_sidecar_is_a_fresh_build(tmp_path):
+    root, _ = _body_tree(tmp_path, 3)
+    fts = tmp_path / "mail_fts.sqlite"
+    res = mail_index.build_body_index(
+        mail_root=root, fts_db=fts, rebuild=True, max_bytes=10**9
+    )
+    assert res["indexed"] == 3 and res["total_emlx"] == 3
+    assert mail_index.fts_search(fts, "word1") == ["<1@x>"]
+
+
 def test_fts_connect_sets_wal_and_busy_timeout(tmp_path):
     # #71 concurrency fix: mail_index_bodies runs off run_native, so the sidecar
     # writer needs WAL (readers proceed during a build) + a busy_timeout (writer/writer
