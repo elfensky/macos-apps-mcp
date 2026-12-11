@@ -702,6 +702,35 @@ def contacts_authorization() -> int:
     return _read() if on_worker() else run_native(_read)
 
 
+def request_contacts_access(timeout: float) -> None:
+    """Ask macOS once for THIS process's Contacts data access (#674).
+
+    For ``doctor(request=True)`` only, and only when the status is not determined. It
+    runs on the native worker and holds it for at most ``timeout`` seconds while the
+    prompt waits, as ``doctor._try_request_access`` holds it for the EventKit prompt.
+    Apple calls the completion handler on an arbitrary queue, so the wait on the
+    worker does not block it. Raises ``NativeTimeout`` when the prompt gets no answer.
+    """
+    require_macos()
+
+    def _ask() -> None:
+        import Contacts  # lazy: the server must import off macOS
+
+        answered = threading.Event()
+        store = Contacts.CNContactStore.alloc().init()
+        store.requestAccessForEntityType_completionHandler_(
+            Contacts.CNEntityTypeContacts, lambda _granted, _error: answered.set()
+        )
+        if not answered.wait(timeout):
+            raise NativeTimeout(
+                f"the Contacts data prompt got no answer within {timeout}s. Do not "
+                "retry immediately: run doctor(request=True) again with someone at "
+                "the screen."
+            )
+
+    return _ask() if on_worker() else run_native(_ask)
+
+
 # --- FIX-16 (#348): the Accessibility seams of the Mail reply flow -----------------
 #
 # Facts section 4e is the recipe; the phase 05.2 `reply_gui_probe.py` (in

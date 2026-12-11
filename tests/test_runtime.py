@@ -48,6 +48,7 @@ from macos_apps_mcp.runtime import (
 _REAL_AUTOMATION_PERMISSION = runtime.automation_permission
 # Same for the Contacts data status seam (#674).
 _REAL_CONTACTS_AUTHORIZATION = runtime.contacts_authorization
+_REAL_REQUEST_CONTACTS_ACCESS = runtime.request_contacts_access
 # Same for the two Accessibility seams of the Mail reply flow (#348).
 _REAL_ACCESSIBILITY_TRUSTED = runtime.accessibility_trusted
 _REAL_COMPOSE_INSERT = runtime.compose_insert
@@ -657,9 +658,10 @@ def test_automation_permission_runs_on_the_worker_and_waits_behind_it(monkeypatc
 # --- #674: the Contacts data status seam --------------------------------------------
 
 
-def _fake_contacts(monkeypatch, status=3, threads=None):
-    """A stand-in ``Contacts`` module: records the thread of each status read and the
-    calls made, so a test can prove the read never asks."""
+def _fake_contacts(monkeypatch, status=3, threads=None, answer=True):
+    """A stand-in ``Contacts`` module: records the thread of each status read and
+    request and the calls made. ``answer`` False never calls the completion handler,
+    as a prompt nobody answers."""
     calls: list[str] = []
 
     class _Store:
@@ -669,6 +671,22 @@ def _fake_contacts(monkeypatch, status=3, threads=None):
             if threads is not None:
                 threads.append(threading.current_thread().name)
             return status
+
+        @classmethod
+        def alloc(cls):
+            return cls()
+
+        def init(self):
+            return self
+
+        def requestAccessForEntityType_completionHandler_(  # noqa: N802
+            self, entity, handler
+        ):
+            calls.append(f"request:{entity}")
+            if threads is not None:
+                threads.append(threading.current_thread().name)
+            if answer:
+                handler(True, None)
 
     mod = types.SimpleNamespace(CNContactStore=_Store, CNEntityTypeContacts=0)
     monkeypatch.setitem(sys.modules, "Contacts", mod)
@@ -710,6 +728,37 @@ def test_contacts_authorization_refuses_off_macos_before_any_import(monkeypatch)
     monkeypatch.delitem(sys.modules, "Contacts", raising=False)
     with pytest.raises(UnsupportedPlatform):
         _REAL_CONTACTS_AUTHORIZATION()
+    assert "Contacts" not in sys.modules
+
+
+def test_request_contacts_access_runs_on_the_worker(monkeypatch):
+    threads: list[str] = []
+    calls = _fake_contacts(monkeypatch, threads=threads)
+    assert _REAL_REQUEST_CONTACTS_ACCESS(timeout=1.0) is None
+    assert calls == ["request:0"]
+    assert threads and all(n.startswith("mac-native") for n in threads)
+
+
+def test_contacts_seams_on_the_worker_do_not_redispatch(monkeypatch):
+    # On the one worker the seams run direct: a second submit would wait on itself.
+    _fake_contacts(monkeypatch, status=2)
+    assert runtime.run_native(lambda: _REAL_CONTACTS_AUTHORIZATION()) == 2
+    assert (
+        runtime.run_native(lambda: _REAL_REQUEST_CONTACTS_ACCESS(timeout=1.0)) is None
+    )
+
+
+def test_request_contacts_access_times_out(monkeypatch):
+    _fake_contacts(monkeypatch, answer=False)
+    with pytest.raises(NativeTimeout, match="(?i)do not retry immediately"):
+        _REAL_REQUEST_CONTACTS_ACCESS(timeout=0.05)
+
+
+def test_request_contacts_access_refuses_off_macos_before_any_import(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delitem(sys.modules, "Contacts", raising=False)
+    with pytest.raises(UnsupportedPlatform):
+        _REAL_REQUEST_CONTACTS_ACCESS(timeout=1.0)
     assert "Contacts" not in sys.modules
 
 
@@ -767,6 +816,7 @@ def test_runtime_public_surface_is_the_native_door(monkeypatch):
         "accessibility_trusted",
         "compose_insert",
         "contacts_authorization",
+        "request_contacts_access",
         "mac_region",
         "mail_attribution_stamp",
         "log",
