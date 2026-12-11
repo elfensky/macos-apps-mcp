@@ -21,13 +21,15 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import threading
 from datetime import UTC, datetime
 from email import message_from_bytes
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from ..audit import state_dir
-from ..runtime import read_via_sqlite
+from ..errors import NativeError
+from ..runtime import log, read_via_sqlite
 
 # Only what the harvester reads. The full HEADER_FINGERPRINT requires the very column
 # this module exists to replace, so verifying it here would make the fix impossible on
@@ -36,6 +38,11 @@ _INDEX_FINGERPRINT: dict[str, set[str]] = {
     "messages": {"ROWID", "global_message_id", "mailbox", "deleted"},
     "mailboxes": {"ROWID", "url"},
 }
+
+# One Message-ID sidecar build at a time per process (#685). The wait bound keeps a
+# second caller from hanging a thread-pool thread for ever.
+_BUILD_LOCK = threading.Lock()
+_BUILD_WAIT_S = 900.0
 
 # <ROWID>.emlx or <ROWID>.partial.emlx — a partial is missing its ATTACHMENTS, not its
 # headers (#119), so both are id sources. Anything else under Data/ is not a message.
@@ -149,7 +156,9 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def build(index_path: Path, *, sidecar_db: Path | None = None) -> dict:
+def build(
+    index_path: Path, *, sidecar_db: Path | None = None, rebuild: bool = False
+) -> dict:
     """Harvest Message-IDs for every live index row not yet mapped → the sidecar.
 
     Resumable and self-healing: a row whose file is absent (message not downloaded
@@ -162,8 +171,31 @@ def build(index_path: Path, *, sidecar_db: Path | None = None) -> dict:
     re-harvested with ``INSERT OR REPLACE`` so stale mappings cannot survive as
     false coverage.
 
+    One build at a time per process (#685): a second call waits for the first, at most
+    ``_BUILD_WAIT_S`` s, then raises NativeError. ``rebuild=True`` clears the mapping
+    in place, in the harvest's own transaction, and never deletes the file: a reader
+    sees the old complete mapping until the commit.
+
     Returns run stats + coverage; ``high_water_rowid`` is what the bounded read-time
     top-up (#201 PR-B) measures new mail against."""
+    if not _BUILD_LOCK.acquire(blocking=False):
+        log.info(
+            "a Message-ID sidecar build is running; this call waits up to %.0f s",
+            _BUILD_WAIT_S,
+        )
+        if not _BUILD_LOCK.acquire(timeout=_BUILD_WAIT_S):
+            raise NativeError(
+                "another Message-ID sidecar build is still running in this process; "
+                "wait for it to finish, then call mail_index_ids again. Do not retry "
+                "in a loop."
+            )
+    try:
+        return _build_locked(index_path, sidecar_db, rebuild)
+    finally:
+        _BUILD_LOCK.release()
+
+
+def _build_locked(index_path: Path, sidecar_db: Path | None, rebuild: bool) -> dict:
     side = sidecar_db if sidecar_db is not None else sidecar_path()
     v_root = index_path.parent.parent  # …/V10/MailData/Envelope Index → …/V10
 
@@ -184,14 +216,19 @@ def build(index_path: Path, *, sidecar_db: Path | None = None) -> dict:
 
     urls, rows = read_via_sqlite(index_path, _INDEX_FINGERPRINT, read, immutable=False)
     max_rowid = max((r[0] for r in rows), default=0)
-    high_water = stored_high_water(side)
+    high_water = None if rebuild else stored_high_water(side)
     index_rebuilt = high_water is not None and max_rowid < high_water
 
     conn = _connect(side)
     try:
+        if rebuild:
+            # Inside the harvest transaction (sqlite opens it at the first DELETE and
+            # the commit below ends it): a reader keeps the old mapping until then.
+            conn.execute("DELETE FROM global_ids")
+            conn.execute("DELETE FROM meta")
         covered: set[int] = (
             set()
-            if index_rebuilt
+            if index_rebuilt or rebuild
             else {
                 r[0] for r in conn.execute("SELECT global_message_id FROM global_ids")
             }

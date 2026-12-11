@@ -15,6 +15,14 @@ surface may still shift between minor versions.
 
 ### Fixed
 
+- **Overlapping body-index builds no longer crash the daemon** (#685). Two calls at the
+  same time, one of them with `rebuild=True`, could end the daemon (SIGBUS), because a
+  rebuild deleted the index file that another build still held. Builds now run one at a
+  time, and a second call waits for the first (at most 15 minutes, then an error that says
+  a build is running). `rebuild=True` clears the index inside the file, so a
+  `mail_search(body=…)` during a rebuild answers from the old index, then from the new one.
+  `mail_index_ids(rebuild=True)` follows the same rule. The size cap counts used space, so
+  the file keeps its size after a rebuild and the cap still stops a build at the same point.
 - **The reply sweep strips script and style blocks and tags in linear time** (#611). The
   Drafts check that runs after a sent `reply_all` and after a refused reply reads the new
   stored messages of the thread. A crafted mail there (256 KB of unclosed `<script ` openers)
