@@ -361,3 +361,35 @@ def test_body_build_closes_its_connection_when_the_clear_fails(tmp_path, monkeyp
         )
     with pytest.raises(sqlite3.ProgrammingError):
         opened[0].execute("SELECT 1")  # closed
+
+
+def test_body_clear_that_fails_halfway_keeps_the_old_index(tmp_path, monkeypatch):
+    # A fault after DROP + CREATE must roll the clear back, not reach the build's final
+    # commit: an empty `bodies` beside a full `indexed_files` makes every later plain
+    # build skip every file, and body search stays empty.
+    root = _mail_tree(tmp_path, 3)
+    db = tmp_path / "mail_fts.sqlite"
+    mail_index.build_body_index(mail_root=root, fts_db=db)
+    real = mail_index._fts_connect
+
+    def faulty(path):
+        conn = real(path)
+        conn.execute(
+            "CREATE TEMP TRIGGER boom BEFORE DELETE ON main.indexed_files "
+            "BEGIN SELECT RAISE(ABORT, 'injected fault'); END"
+        )
+        return conn
+
+    monkeypatch.setattr(mail_index, "_fts_connect", faulty)
+    with pytest.raises(sqlite3.Error, match="injected fault"):
+        mail_index.build_body_index(mail_root=root, fts_db=db, rebuild=True)
+    conn = sqlite3.connect(db)
+    try:
+        counts = [
+            conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
+            for t in ("bodies", "indexed_files")
+        ]
+    finally:
+        conn.close()
+    assert counts == [3, 3]
+    assert len(mail_index.fts_search(db, "word1")) == 1

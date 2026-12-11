@@ -1679,13 +1679,19 @@ def _clear(conn: sqlite3.Connection) -> None:
     # One transaction: a reader sees the old index or the empty one, never "no table".
     # IMMEDIATE takes the write lock up front and waits on busy_timeout; a plain BEGIN
     # upgrades read to write later and gets BUSY at once in a second process (#685).
-    conn.executescript(
-        "BEGIN IMMEDIATE;"
-        "DROP TABLE IF EXISTS bodies;"
-        "CREATE VIRTUAL TABLE bodies USING fts5(message_id UNINDEXED, body);"
-        "DELETE FROM indexed_files;"
-        "COMMIT;"
-    )
+    try:
+        conn.executescript(
+            "BEGIN IMMEDIATE;"
+            "DROP TABLE IF EXISTS bodies;"
+            "CREATE VIRTUAL TABLE bodies USING fts5(message_id UNINDEXED, body);"
+            "DELETE FROM indexed_files;"
+            "COMMIT;"
+        )
+    except BaseException:
+        # A half-done clear must not reach the build's final commit: an empty index
+        # beside a full file list makes every later build skip every file.
+        conn.rollback()
+        raise
 
 
 def build_body_index(
