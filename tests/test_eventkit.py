@@ -128,6 +128,10 @@ def test_store_failed_reset_fails_only_that_job(monkeypatch):
 
 
 _SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+# The functions that may call store(): a run_native job closure and the two
+# request_access entry points. A helper, a lambda or a method that calls store() is
+# a hidden reset between a fetch and a save (#671).
+_STORE_JOB_NAMES = frozenset({"work", "request_access", "request_access_each"})
 
 
 def _own_nodes(node: ast.AST):
@@ -138,23 +142,34 @@ def _own_nodes(node: ast.AST):
             yield from _own_nodes(child)
 
 
+def _is_store_call(n: ast.AST) -> bool:
+    """``store()`` or ``<module>.store()`` (the code imports it by name today)."""
+    return isinstance(n, ast.Call) and (
+        (isinstance(n.func, ast.Name) and n.func.id == "store")
+        or (isinstance(n.func, ast.Attribute) and n.func.attr == "store")
+    )
+
+
+def _store_callers(source: str):
+    """Each (function, its own store() calls) pair; lambdas included."""
+    for fn in ast.walk(ast.parse(source)):
+        if isinstance(fn, _SCOPES):
+            calls = [n for n in _own_nodes(fn) if _is_store_call(n)]
+            if calls:
+                yield fn, calls
+
+
 def _store_calls_per_job(source: str) -> list[tuple[str, int, str]]:
     """Check the one-store-per-job rule (#671). Return (function, line, problem) for
-    each function that calls ``store()`` more than once, or outside its first statement
-    (after a docstring and any nonlocal/global): a reset between a fetch and a save
-    invalidates the fetched object."""
+    each function that calls ``store()`` and is not a job, calls it more than once,
+    or calls it outside its first statement (after a docstring and any
+    nonlocal/global): a reset between a fetch and a save invalidates the fetched
+    object."""
     problems: list[tuple[str, int, str]] = []
-    for fn in ast.walk(ast.parse(source)):
-        if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
-            continue
-        calls = [
-            n
-            for n in _own_nodes(fn)
-            if isinstance(n, ast.Call)
-            and isinstance(n.func, ast.Name)
-            and n.func.id == "store"
-        ]
-        if not calls:
+    for fn, calls in _store_callers(source):
+        name = "<lambda>" if isinstance(fn, ast.Lambda) else fn.name
+        if name not in _STORE_JOB_NAMES:
+            problems.append((name, calls[0].lineno, "calls store() but is not a job"))
             continue
         body = list(fn.body)
         if (
@@ -166,52 +181,43 @@ def _store_calls_per_job(source: str) -> list[tuple[str, int, str]]:
         while body and isinstance(body[0], ast.Nonlocal | ast.Global):
             body = body[1:]
         if len(calls) != 1:
-            problems.append((fn.name, calls[1].lineno, "calls store() more than once"))
+            problems.append((name, calls[1].lineno, "calls store() more than once"))
         elif not body or calls[0] not in set(_own_nodes(body[0])):
             problems.append(
-                (fn.name, calls[0].lineno, "store() is not the first statement")
+                (name, calls[0].lineno, "store() is not the first statement")
             )
     return problems
 
 
-_STORE_JOB_FILES = (
-    "macos_apps_mcp/adapters/calendar.py",
-    "macos_apps_mcp/adapters/reminders.py",
-    "macos_apps_mcp/eventkit.py",
-)
-
-
 def test_each_eventkit_job_calls_store_once():
-    # 16 adapter jobs plus request_access and request_access_each.
-    root = pathlib.Path(__file__).resolve().parent.parent
+    # Every module of the package; 16 adapter jobs plus request_access and
+    # request_access_each.
+    root = pathlib.Path(__file__).resolve().parent.parent / "macos_apps_mcp"
     jobs = 0
-    for rel in _STORE_JOB_FILES:
-        source = (root / rel).read_text()
+    for path in sorted(root.rglob("*.py")):
+        source = path.read_text()
         problems = _store_calls_per_job(source)
         assert not problems, (
-            f"{rel}: {problems} - a reset between a fetch and a save of one job "
-            "invalidates the fetched object (#671); call store() once, first"
+            f"{path.relative_to(root.parent)}: {problems} - a reset between a fetch "
+            "and a save of one job invalidates the fetched object (#671); only a job "
+            "calls store(), once, as its first statement"
         )
-        jobs += sum(
-            1
-            for fn in ast.walk(ast.parse(source))
-            if isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef)
-            and any(
-                isinstance(n, ast.Call)
-                and isinstance(n.func, ast.Name)
-                and n.func.id == "store"
-                for n in _own_nodes(fn)
-            )
-        )
+        jobs += sum(1 for _ in _store_callers(source))
     assert jobs >= 18
 
 
 def test_the_store_call_check_flags_a_bad_job():
-    twice = "def job():\n    a = store()\n    b = store()\n"
-    late = "def job():\n    x = 1\n    s = store()\n"
+    twice = "def work():\n    a = store()\n    b = store()\n"
+    late = "def work():\n    x = 1\n    s = store()\n"
+    helper = (
+        "def _touch_store():\n    store()\n\n\n"
+        "def work():\n    e = new_event()\n    _touch_store()\n"
+    )
+    attribute = "def work():\n    x = 1\n    s = eventkit.store()\n"
+    lambda_ = "def work():\n    s = store()\n    f = lambda: store()\n"
     good = textwrap.dedent(
         """
-        def job():
+        def work():
             \"\"\"doc\"\"\"
             nonlocal x
             s = store()
@@ -223,6 +229,15 @@ def test_the_store_call_check_flags_a_bad_job():
     ]
     assert [p[2] for p in _store_calls_per_job(late)] == [
         "store() is not the first statement"
+    ]
+    assert [p[:1] + p[2:] for p in _store_calls_per_job(helper)] == [
+        ("_touch_store", "calls store() but is not a job")
+    ]
+    assert [p[2] for p in _store_calls_per_job(attribute)] == [
+        "store() is not the first statement"
+    ]
+    assert [p[:1] + p[2:] for p in _store_calls_per_job(lambda_)] == [
+        ("<lambda>", "calls store() but is not a job")
     ]
     assert _store_calls_per_job(good) == []
 
