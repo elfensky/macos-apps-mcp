@@ -48,8 +48,9 @@ dependencies = [
     # D-16: utitools needs it; its own line carries platform_release, which the bundle install drops
     "pyobjc-framework-uniformtypeidentifiers>=10.0; sys_platform == 'darwin'",
 ]
-# Contacts (#15) uses osascript/Automation (Contacts.app AppleScript dictionary), not the
-# Contacts framework — a non-bundled server can't get CNContactStore TCC, but Automation works.
+# Contacts (#15) reads go through osascript (Automation). On macOS 27 a read also needs the
+# app's Contacts data grant (#674), which doctor reads through CNContactStore
+# (pyobjc-framework-Contacts, locked through osxphotos -> makelive).
 
 # Photos (D-01, D-16): osxphotos 0.77.2 resolved on macOS 27 (2026-10-18) with no existing pin
 # moved except the five pairs that served only Python 3.11 or the collapsed win32 fork; the route

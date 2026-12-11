@@ -68,10 +68,11 @@ that teaches the dry-run workflow. In Claude Code, run `/plugin marketplace add 
 
 The CLI commands further down (`allow-send`, `dedupe-mail`) run the same way: `uvx macos-apps-mcp allow-send`.
 
-**Run `doctor` first.** The `doctor` tool reports what is granted and opens no dialog (each Automation grant is read live; an app that is not running shows `not_running`). `doctor(request=True)`, with you at the screen, opens the EventKit and Automation dialogs. The server needs:
+**Run `doctor` first.** The `doctor` tool reports what is granted and opens no dialog (each Automation grant is read live; an app that is not running shows `not_running`). `doctor(request=True)`, with you at the screen, opens the EventKit, Automation and Contacts data dialogs. The server needs:
 
 - **EventKit**: Calendar and Reminders.
 - **Automation**, one dialog per app: Mail, Notes, Contacts, Safari, Messages, Music.
+- **Contacts data access** (one dialog): on macOS 27 a `contacts` read needs it as well as Automation. `doctor` shows it on the Contacts row as `data_grant`.
 - **Accessibility** (optional, no dialog: turn it on in System Settings → Privacy & Security → Device Control and Data Access, called Accessibility before macOS 27, for the app that starts the server): `mail_reply` and `reply_all` put your text above Mail's own quote. Without it, those two refuse and create nothing. `doctor` and the Health page show whether it is on.
 - **Full Disk Access** (optional, no dialog: turn it on in System Settings → Privacy & Security → Full Disk Access, for the app that starts the server): Messages content, Photos, Mail's index reads, reminder tags and subtasks, and the fast Notes path. Without it, Notes and some Mail reads use a slower path. The rest return an error or a `coverage` note.
 

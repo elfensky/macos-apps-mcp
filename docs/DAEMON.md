@@ -213,8 +213,9 @@ macos-apps-mcp install-agent --app /path/to/macos-apps-mcp.app
 This will:
 1. Verify the staple / clear quarantine (App Translocation guard).
 2. Register the LaunchAgent via `SMAppService` and start the daemon.
-3. **Trigger every consent prompt proactively** (Calendar, Reminders, Contacts, per-app
-   Automation) — approve each one as it appears. Approving in this context (rather than mid
+3. **Trigger every consent prompt proactively** (Calendar, Reminders, the Contacts data
+   access prompt, per-app Automation) — approve each one as it appears. `doctor` reports the
+   Contacts data access on the `contacts` row, as `data_grant`. Approving in this context (rather than mid
    tool-call later) keeps a stray timeout from recording as a denial. If a prompt times out anyway, doctor shows
    that row with `reason: "prompt-timeout"` and the reset command to run before
    `doctor(request=True)` with someone at the screen.
