@@ -31,7 +31,7 @@ import types
 
 import pytest
 
-from macos_apps_mcp import files, runtime
+from macos_apps_mcp import doctor, files, runtime
 from macos_apps_mcp.adapters import mail_index, messages, notes, reminders_store
 from tests import conftest
 
@@ -135,6 +135,14 @@ def test_unit_tests_cannot_reach_a_seam_unfaked(seam):
     # the Contacts seams fail the test outright (pytest.fail): doctor catches Exception
     with pytest.raises((AssertionError, pytest.fail.Exception), match=seam):
         getattr(runtime, seam)("x")
+
+
+@pytest.mark.parametrize("request_", [False, True])
+def test_an_unfaked_contacts_seam_fails_through_doctor(request_):
+    # doctor's `except Exception` around the status read must not turn a forgotten
+    # fake into a quiet probe_error: the tripwire has to escape it.
+    with pytest.raises(pytest.fail.Exception, match="contacts_authorization"):
+        doctor._contacts_data(request=request_)
 
 
 def test_a_test_fake_overrides_the_lock(monkeypatch):
