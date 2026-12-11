@@ -169,9 +169,12 @@ def test_entitlements_minimal():
     ents = plistlib.loads((PKG / "entitlements.plist").read_bytes())
     # calendars: macOS 26 silently instant-denies EventKit EVENTS full access for
     # hardened-runtime apps without it (no prompt, no TCC row) — #71 acceptance find.
+    # addressbook: the same rule for Contacts data (#674); plan 05.14-04 proves it on
+    # the VM.
     assert ents == {
         "com.apple.security.automation.apple-events": True,
         "com.apple.security.personal-information.calendars": True,
+        "com.apple.security.personal-information.addressbook": True,
     }
 
 

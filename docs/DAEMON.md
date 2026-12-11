@@ -463,7 +463,9 @@ build:
    codesign -d --entitlements - --arch arm64 /Applications/macos-apps-mcp.app
    ```
    Never add the exception to `packaging/entitlements.plist`: that file is the arm64 set, and
-   the build derives the x86_64 set from it.
+   the build derives the x86_64 set from it. The file holds three keys: `automation.apple-events`,
+   `personal-information.calendars` (macOS 26 instant-denies EventKit events access without it)
+   and `personal-information.addressbook` (the same rule for the Contacts data prompt, #674).
 
 ## Troubleshooting
 
