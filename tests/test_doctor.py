@@ -312,7 +312,9 @@ def test_request_true_requests_only_when_not_determined(monkeypatch):
     assert calls == [] and contacts["data_grant"] == "denied"
 
 
-def test_a_raising_request_seam_reports_probe_error_and_never_raises(monkeypatch):
+def test_a_raising_request_seam_keeps_the_status_and_never_raises(monkeypatch):
+    # The status was read before the request: a request that fails in any way must
+    # not turn a missing grant into a probe_error that lets the surface read OK (#674).
     fake_automation(monkeypatch, 0, contacts=0)
     monkeypatch.setattr(runtime, "run_osascript", lambda *a, **k: "AppName")
 
@@ -320,7 +322,25 @@ def test_a_raising_request_seam_reports_probe_error_and_never_raises(monkeypatch
         raise RuntimeError("objc.error stand-in")
 
     monkeypatch.setattr(runtime, "request_contacts_access", broken)
-    assert _contacts_surface(request=True)["data_grant"] == "probe_error"
+    contacts = _contacts_surface(request=True)
+    assert contacts["data_grant"] == "not_determined" and contacts["ok"] is False
+
+
+def test_a_failed_read_after_the_request_keeps_the_first_status(monkeypatch):
+    fake_automation(monkeypatch, 0, contacts=0)
+    monkeypatch.setattr(runtime, "run_osascript", lambda *a, **k: "AppName")
+    reads = iter([0])
+
+    def status():
+        try:
+            return next(reads)
+        except StopIteration:
+            raise RuntimeError("objc.error stand-in") from None
+
+    monkeypatch.setattr(runtime, "contacts_authorization", status)
+    monkeypatch.setattr(runtime, "request_contacts_access", lambda timeout: None)
+    contacts = _contacts_surface(request=True)
+    assert contacts["data_grant"] == "not_determined" and contacts["ok"] is False
 
 
 def test_not_determined_text_depends_on_whether_it_was_just_asked(monkeypatch):

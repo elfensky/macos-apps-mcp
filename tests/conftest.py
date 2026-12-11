@@ -426,10 +426,14 @@ def _no_real_osascript(request, monkeypatch):
     ):
 
         def _refuse(*_args, _seam=seam, **_kwargs):
-            raise AssertionError(
+            msg = (
                 f"a unit test reached {_seam} — fake it with "
                 f"monkeypatch.setattr(runtime, '{_seam}', ...)"
             )
+            if "contacts" in _seam:
+                # doctor's `except Exception` would swallow an AssertionError here
+                pytest.fail(msg)
+            raise AssertionError(msg)
 
         monkeypatch.setattr(runtime, seam, _refuse)
 

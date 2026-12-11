@@ -243,13 +243,15 @@ def _contacts_data(request: bool) -> tuple[str, bool | None, str | None]:
     """
     try:
         code = runtime.contacts_authorization()
-        if request and code == 0:
-            # the read below reports what the prompt left
-            with contextlib.suppress(NativeError):
-                runtime.request_contacts_access(timeout=_PROBE_TIMEOUT)
-            code = runtime.contacts_authorization()
     except Exception:  # objc.error, RuntimeError, ...: report, never raise
         return "probe_error", None, None
+    if request and code == 0:
+        # The read below reports what the prompt left. A failed request or re-read
+        # keeps the status read above: a missing grant never turns into probe_error.
+        with contextlib.suppress(Exception):
+            runtime.request_contacts_access(timeout=_PROBE_TIMEOUT)
+        with contextlib.suppress(Exception):
+            code = runtime.contacts_authorization()
     word = _CN_STATUS.get(code, f"unknown({code})")
     if code == 3:
         return word, True, None
