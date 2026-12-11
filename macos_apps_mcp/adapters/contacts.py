@@ -1,9 +1,11 @@
 """Contacts adapter — Contacts.app via AppleScript/osascript (Automation TCC).
 
 Reads return Pointers; writes take ``ContactData``. Uses the osascript escape hatch
-(``runtime.run_osascript``), NOT the Contacts framework: a non-bundled server can't get
-``CNContactStore`` TCC (no usage-description bundle), but Automation TCC — scripting
-Contacts.app — works, attributed to the responsible host app. See issue #15.
+(``runtime.run_osascript``), NOT the Contacts framework: Automation TCC — scripting
+Contacts.app — is attributed to the responsible host app. See issue #15. On macOS 27 a
+read also needs the app's Contacts data grant (#674): the daemon is a signed bundle with
+``NSContactsUsageDescription``, and ``doctor`` reports the grant as ``data_grant`` on
+the ``contacts`` surface.
 
 User input is passed as ``osascript`` argv (``on run argv``), not interpolated into
 the script, so a name or id can't break out of the AppleScript.

@@ -36,6 +36,12 @@ surface may still shift between minor versions.
   send, a Sent or All Mail row with a Message-ID. Such a row is reported as `drafts_copy`
   `unproven` with the new `drafts_copy_reason` `body_too_large`, and nothing is deleted for
   it. The other parse steps of the sweep are bounded by the next entry (#626).
+- **`doctor()` reports the Contacts data grant on the Contacts row** (#674). On macOS 27 a
+  `contacts` read needs the app's Contacts data access as well as Automation. Before, `doctor()`
+  read only Automation, so it could read all OK while a read waited on a prompt and timed out.
+  The `contacts` surface now carries `data_grant`, reads not OK without the grant and names the
+  Contacts pane in System Settings. `doctor(request=True)` asks for the grant when it was never
+  asked. The surface count stays 12. The Health page's Contacts chip still reads Automation only.
 - **The reply sweep reads crafted mail in bounded time** (#626). The same Drafts check read
   each new stored message in more steps that had no bound: three were known, and this work
   found two more. One crafted mail kept the one native worker busy at each step: a run of
