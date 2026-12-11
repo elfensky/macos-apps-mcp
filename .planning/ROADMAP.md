@@ -821,8 +821,8 @@ Plan summaries record implemented work; they do not prove current-build acceptan
 | 05.2. Bug Fixes — every open bug before Phase 6 (INSERTED) | 20/20 | Complete    | 2026-11-19 |
 | 05.6. Bug Fixes — Notes write safety, system folders, #497, #471, #521, #540, #556 (INSERTED) | 4/4 planned implementations | In progress; remaining bugs and acceptance open | - |
 | 05.12. Bug Fixes — the app after an upgrade, advisories, review defects (INSERTED) | 10/12; PR #584 merged without a plan | In progress; #568, the two advisories and #585 open; #572 and #581 open for their remaining parts | - |
-| 05.13. VM acceptance harness (INSERTED) | 8/8 | Gaps found (G1: m11; the gap round waits for #685, Phase 05.14) | - |
-| 05.14. Bug Fixes — index rebuilds, Contacts grant, EventKit store (INSERTED) | 4/4 | In Progress | - |
+| 05.13. VM acceptance harness (INSERTED) | 8/8 | Gaps found (G1: m11; #685 is fixed in Phase 05.14, so the gap round is next) | - |
+| 05.14. Bug Fixes — index rebuilds, Contacts grant, EventKit store (INSERTED) | 4/4 | Gaps found (G1: #703, the Contacts grant read in a running daemon; the gap round follows the 05.13 gap round) | - |
 | 05.10. Tool surface — rubric, verb_noun, error codes (INSERTED) | 0/TBD | Not started | - |
 | 05.3. Feedback — problem reports (INSERTED) | 0/TBD | Not started | - |
 | 05.11. Paged reads — cursor (INSERTED) | 0/TBD | Not started | - |

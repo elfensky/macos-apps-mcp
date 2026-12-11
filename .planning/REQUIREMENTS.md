@@ -89,9 +89,9 @@ The ten review bugs #572 to #581 were implemented before it in PR #584, without 
 
 FIX-37 to FIX-39 are the product bugs that the Phase 05.13 harness found (2026-12-10). The owner put #685 first (2026-12-11).
 
-- [ ] **FIX-37**: Two overlapping `mail_index_bodies` calls, with or without `rebuild=True`, do not crash the daemon: the builds run one at a time in the process, and a rebuild never deletes a sidecar file that another connection holds open. A `mail_search(body=…)` read during a rebuild answers without a crash. The Message-ID sidecar of `mail_index_ids(rebuild=True)` holds the same rule. A hermetic test with two threads holds each case (#685).
+- [x] **FIX-37**: Two overlapping `mail_index_bodies` calls, with or without `rebuild=True`, do not crash the daemon: the builds run one at a time in the process, and a rebuild never deletes a sidecar file that another connection holds open. A `mail_search(body=…)` read during a rebuild answers without a crash. The Message-ID sidecar of `mail_index_ids(rebuild=True)` holds the same rule. A hermetic test with two threads holds each case (#685).
 - [ ] **FIX-38**: `doctor()` reports the Contacts data grant for the Contacts surface: without it the surface is not OK and names the Contacts pane, with it the surface is OK. `doctor()` never waits on a prompt for this grant (#674).
-- [ ] **FIX-39**: The stale-store suspicion of #671 is confirmed or refuted in a clone of `mcp-golden`, and the verdict with its evidence is recorded on the issue. A confirmed cause gets a fix: a calendar, an event or a reminder list made outside the daemon is seen by the next read without a restart (#671).
+- [x] **FIX-39**: The stale-store suspicion of #671 is confirmed or refuted in a clone of `mcp-golden`, and the verdict with its evidence is recorded on the issue. A confirmed cause gets a fix: a calendar, an event or a reminder list made outside the daemon is seen by the next read without a restart (#671).
 
 ### Release acceptance — Phase 05.13
 
@@ -290,9 +290,9 @@ Which phases cover which requirements. Updated during roadmap creation.
 | FIX-34 | Phase 05.12 | Pending |
 | FIX-35 | Phase 05.12 | Pending |
 | FIX-36 | Phase 05.12 | Pending |
-| FIX-37 | Phase 05.14 | Pending |
-| FIX-38 | Phase 05.14 | Pending |
-| FIX-39 | Phase 05.14 | Pending |
+| FIX-37 | Phase 05.14 | Complete |
+| FIX-38 | Phase 05.14 | Pending (gap G1, #703) |
+| FIX-39 | Phase 05.14 | Complete |
 | ACC-01 | Phase 05.13 | Pending |
 | ACC-02 | Phase 05.13 | Pending |
 | ACC-03 | Phase 05.13 | Pending |
