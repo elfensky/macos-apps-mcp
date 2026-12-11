@@ -105,6 +105,7 @@ Execution follows the dependency order below, rather than numeric phase identifi
 - [ ] **Phase 05.6: Bug fixes — Notes write safety and system folders in any language (#500, #501, #497, #471, #521, #540, #556)** (INSERTED) - A Notes write keeps the note's content or refuses first; system folders are found in any language; the Adapters page shows live grants on macOS 27; the `.app` carries every bundled licence notice; `delete_draft` acts on one mailbox by id; the state folder is private to its account
 - [ ] **Phase 05.12: Bug fixes — the app after an upgrade (#568) and two private advisories, and the 2026-11-06 review defects (#572–#581)** (INSERTED) - Opening the app after an upgrade starts the new daemon; the private advisories GHSA-7772-4pjg-72m4 and GHSA-xjgg-xphw-h6fp are fixed; the ten defects of the 2026-11-06 codebase review are fixed
 - [ ] **Phase 05.13: VM acceptance harness — the release checks run unattended in a macOS VM** (INSERTED) - One command runs the device acceptance of a release in a clone of a granted macOS VM, with no owner look and no owner hand step per run; plan 05.12-09 and the 0.16.2 release run through it
+- [ ] **Phase 05.14: Bug fixes — overlapping index rebuilds crash the daemon (#685), doctor misses the Contacts data grant (#674), a stale EventKit store (#671)** (INSERTED) - Two overlapping index builds no longer crash the daemon; `doctor()` reports the Contacts data grant; the stale-store suspicion is settled in a VM clone
 - [ ] **Phase 05.10: Tool surface — parameter descriptions, verb_noun names, merged duplicates and error codes (#514, #502)** (INSERTED) - Every tool explains its parameters and names its alternative; names follow `verb_noun`; duplicates merge inside one tier; every error starts with its kind; release 0.17.0
 - [ ] **Phase 05.3: Feedback — problem reports and improvement suggestions (#465)** (INSERTED) - A failing server leads the person to one redacted report, sent with their own click
 - [ ] **Phase 05.11: Paged reads — a cursor bound to the query (#508)** (INSERTED) - A capped read continues with a stateless cursor; a cursor from another query is refused
@@ -687,6 +688,24 @@ Plans:
 **Wave 5** *(blocked on Wave 4)*
 - [x] 05.13-08-PLAN.md — The first full run on public builds: it proves the harness, it is not the release gate
 
+### Phase 05.14: Bug fixes — overlapping index rebuilds crash the daemon (#685), doctor misses the Contacts data grant (#674), a stale EventKit store (#671) (INSERTED)
+
+**Goal**: The three product bugs that the Phase 05.13 harness found are fixed or settled before the 05.13 gap round. Two overlapping `mail_index_bodies` calls no longer crash the daemon, and a rebuild never deletes a sidecar file that another connection holds open (#685). `doctor()` reports the Contacts data grant for the Contacts surface, so "all OK" means a `contacts` read can answer (#674). The suspected stale `EKEventStore` is confirmed or refuted in a clone of `mcp-golden`, and only a confirmed cause gets a fix (#671).
+
+Bugs precede features (owner, 2026-10-11). Owner decision (Andrei, 2026-12-11): G1 is not accepted as `m11: not exercised`, and `docs/RELEASING.md` keeps that value blocking. Issue #685 is fixed first, in Phase 05.14; after it merges, `/gsd-plan-phase 05.13 --gaps` makes M11 hold two calls and reach the uncertain outcome.
+**Requirements**: FIX-37, FIX-38, FIX-39 (#685, #674, #671)
+**Depends on:** Phase 05.13 plans 01 to 08 (the harness that found the bugs). The 05.13 gap round depends on the #685 fix of this phase.
+**Success Criteria** (what must be TRUE):
+
+  1. Two threads that call the body-index build in every rebuild combination, and a body search during a rebuild, end with no crash and an intact sidecar, in a hermetic test; the Message-ID sidecar rebuild holds the same rule (FIX-37).
+  2. `doctor()` reads the Contacts surface as not OK when the Contacts data grant is missing and as OK when it is present, and it never waits on a prompt for it (FIX-38).
+  3. Issue #671 has a recorded verdict from a VM clone, with the run's evidence; if the cause is confirmed, a read after an outside change sees the change without a daemon restart (FIX-39).
+  4. The verification gate of AGENTS.md passes on develop after each merge.
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (run /gsd-plan-phase 05.14 to break down)
+
 ### Phase 05.10: Tool surface — parameter descriptions, verb_noun names, merged duplicates and error codes (#514, #502) (INSERTED)
 
 **Goal**: The tool surface meets Glama's rubric (TDQS 1.3) without giving up a safety gate (#514). Every parameter carries a schema description; every tool that borders a sibling says when to use the sibling; no description names a tool the current gates leave unregistered; the two index builders stay in the read tier (#161a) and stop reading as an annotation contradiction. Tool names follow one `verb_noun` pattern in one breaking release with a CHANGELOG rename table and no aliases; duplicates merge inside one tier (`mail` into `mail_search`, `mail_body` with `mail_bodies`, `notes` with `notes_all`, the two index builders, `messages_with` with `messages_search`, the four Music setters); the reply tools say whether they draft or send. Contacts `update_contact` and `delete_contact` stay in v2 (#94; owner, 2026-08-28 review). In the same breaking release every tool error starts with its `kind` (`access_denied:`, `write_refused:`, `invalid_argument:` …), documented and pinned by a test (#502). The paged reads (#508) are additive and are Phase 05.11. One tool per action stays: Glama's tool-count score is accepted. Glama's build spec sets `MACOS_APPS_ALLOW_SEND=mail`. CI gets an in-repo test (descriptions, names, unregistered references, read-only claims) and a pinned `tdqs lint` in `linux-tools-list`. Target after the next Glama build: overall ≥ 4.3, coherence ≥ 3.5. The breaking release is 0.17.0; 1.0.0 is the launch release after the testers (owner, 2026-11-01). Placed after the migration (05.4) and before every phase that adds tools or writes the skills (05.3, 05.11, 05.9, 05.8, 05.7): one breaking release, before the testers (owner, 2026-10-26; slot 2026-10-31). The same release sets the rule for an omitted field in `update_event` and `update_reminder`: an omitted field keeps its value (#572; owner, 2026-11-06). Its open design points are the `all_day` default, an empty `due`, the after-write verification of kept fields, the refusal for an omitted `recurrence` on a repeating reminder, and a read that returns the fields a caller must send back.
@@ -776,7 +795,7 @@ Plans:
 ## Progress
 
 **Execution Order:**
-Phases execute in roadmap order — a decimal insertion sits where its dependencies put it, not in numeric order (owner, 2026-11-03): 1 → 2 → 02.1 → 3 → 03.1 → 4 → 04.1 → 5 → 05.1 → 05.4 → 05.2 → 05.6 → 05.12 → 05.13 → 05.10 → 05.3 → 05.11 → 05.9 → 05.8 → 05.7 → 05.5 → 6
+Phases execute in roadmap order — a decimal insertion sits where its dependencies put it, not in numeric order (owner, 2026-11-03): 1 → 2 → 02.1 → 3 → 03.1 → 4 → 04.1 → 5 → 05.1 → 05.4 → 05.2 → 05.6 → 05.12 → 05.13 → 05.14 → 05.10 → 05.3 → 05.11 → 05.9 → 05.8 → 05.7 → 05.5 → 6
 
 The nine completed phases below are historical closures. Their verification fingerprints are stale against current source.
 Plan summaries record implemented work; they do not prove current-build acceptance. No percentage is inferred from these counts.
@@ -796,7 +815,8 @@ Plan summaries record implemented work; they do not prove current-build acceptan
 | 05.2. Bug Fixes — every open bug before Phase 6 (INSERTED) | 20/20 | Complete    | 2026-11-19 |
 | 05.6. Bug Fixes — Notes write safety, system folders, #497, #471, #521, #540, #556 (INSERTED) | 4/4 planned implementations | In progress; remaining bugs and acceptance open | - |
 | 05.12. Bug Fixes — the app after an upgrade, advisories, review defects (INSERTED) | 10/12; PR #584 merged without a plan | In progress; #568, the two advisories and #585 open; #572 and #581 open for their remaining parts | - |
-| 05.13. VM acceptance harness (INSERTED) | 8/8 | Gaps found (G1: m11) | - |
+| 05.13. VM acceptance harness (INSERTED) | 8/8 | Gaps found (G1: m11; the gap round waits for #685, Phase 05.14) | - |
+| 05.14. Bug Fixes — index rebuilds, Contacts grant, EventKit store (INSERTED) | 0/TBD | Not started | - |
 | 05.10. Tool surface — rubric, verb_noun, error codes (INSERTED) | 0/TBD | Not started | - |
 | 05.3. Feedback — problem reports (INSERTED) | 0/TBD | Not started | - |
 | 05.11. Paged reads — cursor (INSERTED) | 0/TBD | Not started | - |
