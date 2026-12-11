@@ -701,13 +701,13 @@ Bugs precede features (owner, 2026-10-11). Owner decision (Andrei, 2026-12-11): 
   2. `doctor()` reads the Contacts surface as not OK when the Contacts data grant is missing and as OK when it is present, and it never waits on a prompt for it (FIX-38).
   3. Issue #671 has a recorded verdict from a VM clone, with the run's evidence; if the cause is confirmed, a read after an outside change sees the change without a daemon restart (FIX-39).
   4. The verification gate of AGENTS.md passes on develop after each merge.
-**Plans:** 0/4 plans executed
+**Plans:** 3/4 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 05.14-01-PLAN.md — FIX-37: one index build at a time, a rebuild that clears in place, the used-bytes cap; the Message-ID sidecar the same (#685)
-- [ ] 05.14-02-PLAN.md — FIX-38: `doctor()` reads the Contacts data grant on the `contacts` surface, and `doctor(request=True)` asks for it, through `run_native` (#674)
-- [ ] 05.14-03-PLAN.md — FIX-39: `eventkit.store()` resets the one store at each later job start (#671, confirmed in a VM clone)
+- [x] 05.14-01-PLAN.md — FIX-37: one index build at a time, a rebuild that clears in place, the used-bytes cap; the Message-ID sidecar the same (#685)
+- [x] 05.14-02-PLAN.md — FIX-38: `doctor()` reads the Contacts data grant on the `contacts` surface, and `doctor(request=True)` asks for it, through `run_native` (#674)
+- [x] 05.14-03-PLAN.md — FIX-39: `eventkit.store()` resets the one store at each later job start (#671, confirmed in a VM clone)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 05.14-04-PLAN.md — VM acceptance of the three fixes on one signed build of develop, machine only
@@ -822,7 +822,7 @@ Plan summaries record implemented work; they do not prove current-build acceptan
 | 05.6. Bug Fixes — Notes write safety, system folders, #497, #471, #521, #540, #556 (INSERTED) | 4/4 planned implementations | In progress; remaining bugs and acceptance open | - |
 | 05.12. Bug Fixes — the app after an upgrade, advisories, review defects (INSERTED) | 10/12; PR #584 merged without a plan | In progress; #568, the two advisories and #585 open; #572 and #581 open for their remaining parts | - |
 | 05.13. VM acceptance harness (INSERTED) | 8/8 | Gaps found (G1: m11; the gap round waits for #685, Phase 05.14) | - |
-| 05.14. Bug Fixes — index rebuilds, Contacts grant, EventKit store (INSERTED) | 0/TBD | Not started | - |
+| 05.14. Bug Fixes — index rebuilds, Contacts grant, EventKit store (INSERTED) | 3/4 | In Progress | - |
 | 05.10. Tool surface — rubric, verb_noun, error codes (INSERTED) | 0/TBD | Not started | - |
 | 05.3. Feedback — problem reports (INSERTED) | 0/TBD | Not started | - |
 | 05.11. Paged reads — cursor (INSERTED) | 0/TBD | Not started | - |
