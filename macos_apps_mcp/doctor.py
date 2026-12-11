@@ -191,9 +191,8 @@ _AE_STATUS = {
     -600: ("not_running", None),
 }
 _AE_REMEDIATION = {
-    "denied": (
-        f"Automation for {{app}} is off: switch it on in {PRIVACY_PANE} → Automation."
-    ),
+    # Short on purpose: it repeats once per app and the report has a budget (#674).
+    "denied": f"Switch {{app}} on in {PRIVACY_PANE} → Automation.",
     "not_asked": (
         "{app} has not been asked yet: run doctor(request=True) with someone at the "
         "screen (one-time dialog)."
@@ -229,6 +228,43 @@ def _live_automation(name: str, app: str) -> dict:
     return _surface(name, "automation", ok, status, remediation or None)
 
 
+# runtime.contacts_authorization CNAuthorizationStatus -> word (#674); an unmapped code
+# reads `unknown(<n>)`.
+_CN_STATUS = {
+    0: "not_determined",
+    1: "restricted",
+    2: "denied",
+    3: "authorized",
+    4: "limited",
+}
+_CONTACTS_PANE = f"{PRIVACY_PANE} → Contacts"
+
+
+def _contacts_data(request: bool) -> tuple[str, bool | None, str | None]:
+    """The Contacts data grant as (data_grant, ok, remediation) (#674, FIX-38).
+
+    A contacts read needs it as well as Automation (macOS 27). ``ok`` None means the
+    status could not be read: the Automation verdict stands alone. The status word is
+    ASCII only; no contact is read.
+    """
+    try:
+        code = runtime.contacts_authorization()
+    except (OSError, AttributeError, ImportError, NativeError):
+        return "probe_error", None, None
+    word = _CN_STATUS.get(code, f"unknown({code})")
+    if code == 3:
+        return word, True, None
+    # Short on purpose: the report has a budget (#674); `data_grant` carries the word.
+    if code == 0:
+        fix = (
+            "not asked yet: run doctor(request=True) with someone at the screen; "
+            f"see {_CONTACTS_PANE}."
+        )
+    else:
+        fix = f"{word}: switch it on in {_CONTACTS_PANE}."
+    return word, False, f"Contacts data access is {fix}"
+
+
 def _automation_surfaces(request: bool) -> list[dict]:
     out = []
     for app in _AUTOMATION_APPS:
@@ -248,8 +284,22 @@ def _automation_surfaces(request: bool) -> list[dict]:
                 # #47 already fingerprinted it (automation_denied / app_not_running /
                 # …); str(e) is the agent-directed remediation. Report, don't raise.
                 out.append(_surface(name, "automation", False, e.kind, str(e)))
+        if name == "contacts":
+            _merge_contacts_data(out[-1], request)
         out[-1]["process"] = _process_line(app)
     return out
+
+
+def _merge_contacts_data(surface: dict, request: bool) -> None:
+    """Add ``data_grant`` to the contacts surface; not OK without the grant. ``status``
+    and ``kind`` stay the Automation values (the dashboard maps them, O14)."""
+    data_grant, ok, remediation = _contacts_data(request)
+    surface["data_grant"] = data_grant
+    if ok is False:
+        surface["ok"] = False
+        surface["remediation"] = " ".join(
+            filter(None, (surface.get("remediation"), remediation))
+        )
 
 
 def _shortcuts_surface() -> dict:

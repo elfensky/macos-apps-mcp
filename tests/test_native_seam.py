@@ -44,6 +44,7 @@ _SEAM = frozenset(
         "automation_permission",
         "accessibility_trusted",
         "compose_insert",
+        "contacts_authorization",
     }
 )
 _SPAWNERS = frozenset({"run", "Popen", "call", "check_call", "check_output"})
@@ -122,6 +123,7 @@ def test_the_tripwire_sees_the_native_modules():
             "automation_permission",
             "accessibility_trusted",
             "compose_insert",
+            "contacts_authorization",
         ]
     ),
 )
