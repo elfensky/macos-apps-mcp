@@ -3,6 +3,7 @@ TCC calls (those are the D-08 device proof owned by plan 01-08)."""
 
 from __future__ import annotations
 
+import threading
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -48,22 +49,79 @@ def test_store_rejects_off_worker_calls():
         store()
 
 
-def test_store_returns_same_instance_on_worker(monkeypatch):
-    # A fake EKEventStore: the default suite never creates a real one (#581).
+def _counting_store_class(*, fail_first_reset: bool = False):
+    """A fake EKEventStore (the default suite never creates a real one, #581) that
+    counts init and reset and records the thread each reset ran on."""
+
     class _FakeStore:
+        inits = 0
+        resets: list[str] = []
+        _fail_next = fail_first_reset
+
         @classmethod
         def alloc(cls):
             return cls()
 
         def init(self):
+            type(self).inits += 1
             return self
 
-    monkeypatch.setattr(eventkit, "EK", SimpleNamespace(EKEventStore=_FakeStore))
+        def reset(self):
+            type(self).resets.append(threading.current_thread().name)
+            if type(self)._fail_next:
+                type(self)._fail_next = False
+                raise RuntimeError("reset failed")
+
+    return _FakeStore
+
+
+def test_store_returns_same_instance_on_worker(monkeypatch):
+    fake = _counting_store_class()
+    monkeypatch.setattr(eventkit, "EK", SimpleNamespace(EKEventStore=fake))
     monkeypatch.setattr(eventkit, "_store", None)
     s1 = run_native(store)
     s2 = run_native(store)
-    assert isinstance(s1, _FakeStore)
+    assert isinstance(s1, fake)
     assert s1 is s2  # one store, created once, on the worker
+    assert fake.inits == 1
+    assert len(fake.resets) == 1  # the second call reset it; the first only created it
+
+
+def test_store_resets_the_existing_store_at_each_later_call(monkeypatch):
+    # #671: an outside change reaches the daemon only as a main-thread notice it never
+    # receives, so each job after the first starts from the saved state.
+    fake = _counting_store_class()
+    monkeypatch.setattr(eventkit, "EK", SimpleNamespace(EKEventStore=fake))
+    monkeypatch.setattr(eventkit, "_store", None)
+    for _ in range(3):
+        run_native(store)
+    assert fake.inits == 1
+    assert len(fake.resets) == 2
+    assert all(name.startswith("mac-native") for name in fake.resets)
+
+
+def test_store_off_the_worker_neither_creates_nor_resets(monkeypatch):
+    fake = _counting_store_class()
+    existing = fake.alloc().init()
+    fake.inits = 0
+    monkeypatch.setattr(eventkit, "EK", SimpleNamespace(EKEventStore=fake))
+    monkeypatch.setattr(eventkit, "_store", existing)
+    with pytest.raises(RuntimeError, match="run_native"):
+        store()
+    assert fake.inits == 0
+    assert fake.resets == []
+
+
+def test_store_failed_reset_fails_only_that_job(monkeypatch):
+    fake = _counting_store_class(fail_first_reset=True)
+    first = fake.alloc().init()
+    monkeypatch.setattr(eventkit, "EK", SimpleNamespace(EKEventStore=fake))
+    monkeypatch.setattr(eventkit, "_store", first)
+    with pytest.raises(RuntimeError, match="reset failed"):
+        run_native(store)
+    assert eventkit._store is first  # the store object stays
+    assert run_native(store) is first  # the next job resets again and gets it
+    assert len(fake.resets) == 2
 
 
 def test_unit_lock_refuses_the_real_store_and_its_by_name_copies():

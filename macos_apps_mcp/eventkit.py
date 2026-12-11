@@ -4,6 +4,7 @@ Thread affinity is enforced here (every ``EKEventStore`` call happens on the mac
 worker), but the worker itself is OWNED by ``runtime`` — this module creates no
 executor and dispatches only through ``runtime.run_native``. Never create a second
 ``EKEventStore`` or a second executor; one process-wide store, one worker, always.
+That store is reset at the start of each job (``store()``), so a job reads saved state.
 """
 
 from __future__ import annotations
@@ -61,10 +62,13 @@ _store: EK.EKEventStore | None = None
 
 
 def store() -> EK.EKEventStore:
-    """The one process-wide EKEventStore, created lazily on the worker thread.
+    """The one process-wide EKEventStore: created on the first call, ``reset()`` on each
+    later call, on the worker thread only.
 
     Owned by runtime (not an adapter) so both adapters share one store without reaching
     into each other. Must be called from inside run_native (the mac-native worker).
+    Call it once, as the first statement of a job: the reset invalidates every object
+    fetched before it.
     """
     global _store
     if not on_worker():
@@ -74,6 +78,11 @@ def store() -> EK.EKEventStore:
         )
     if _store is None:
         _store = EK.EKEventStore.alloc().init()
+    else:
+        # #671: an outside change reaches this process only as a main-thread notice,
+        # which the daemon's asyncio main thread never receives. The reset re-reads the
+        # saved state at each job start; it invalidates earlier objects, so call once.
+        _store.reset()
     return _store
 
 
