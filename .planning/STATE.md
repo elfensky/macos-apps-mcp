@@ -4,16 +4,16 @@ milestone: v0.11.0
 current_phase: "05.14"
 current_phase_name: "Bug fixes — index rebuilds, Contacts grant, EventKit store"
 status: executing
-stopped_at: "Phase 05.14 inserted (bugs before features): #685 (two overlapping index rebuilds crash the daemon), #674 (doctor misses the Contacts data grant), #671 (a suspected stale EventKit store). Owner decision 2026-12-11 on gap 05.13-08-G1: m11 not exercised is not accepted; #685 is fixed first. Next: /gsd-plan-phase 05.14, execute it, then /gsd-plan-phase 05.13 --gaps (M11 with two calls, PM-99 to PM-102). mcp-golden-pre-sitting is deleted; mcp-golden stays granted and frozen. Open for the owner: the private runner (ACC-05), the golden rebuild with the smtp step. Phase 05.12 plan 09 stays paused until the harness meets the gate."
-last_updated: "2026-12-09T22:43:48.136Z"
-state_head: 27457747c6981d7b2c0860f66c666e2183068440
+stopped_at: "Phase 05.14 planned: 4 plans in 2 waves (01 #685, 02 #674, 03 #671 in wave 1; 04 the VM acceptance of a signed build in wave 2). #671 is confirmed in a VM clone (only the event-calendar list is stale; reset() at a job start fixes it). Follow-up #696 (the read-only hint on a deleted calendar) is filed, out of scope. Owner decision 2026-12-11 on gap 05.13-08-G1: m11 not exercised is not accepted; #685 is fixed first. Next: /gsd-execute-phase 05.14, then /gsd-plan-phase 05.13 --gaps (M11 with two calls, PM-99 to PM-102). mcp-golden stays granted and frozen; mcp-golden-pre-sitting is deleted. Open for the owner: the private runner (ACC-05), the golden rebuild with the smtp step. Phase 05.12 plan 09 stays paused until the harness meets the gate."
+last_updated: "2026-12-11T11:21:59.477Z"
+state_head: 963be40e666de6c5108ab8d819769ee22fc82cc1
 progress:
-  total_phases: 22
+  total_phases: 23
   completed_phases: 11
-  total_plans: 120
+  total_plans: 124
   completed_plans: 118
 last_activity: 2026-12-11
-last_activity_desc: "Phase 05.14 inserted for #685, #674 and #671; owner decision on gap 05.13-08-G1 recorded."
+last_activity_desc: "Phase 05.14 planned: 4 plans, 2 waves; #671 confirmed in a VM clone."
 ---
 
 # Project State
@@ -27,9 +27,9 @@ See: [PROJECT.md](PROJECT.md) (updated 2026-11-04)
 
 ## Current Position
 
-Phase: 05.14 (Bug fixes — index rebuilds, Contacts grant, EventKit store) — NOT PLANNED
+Phase: 05.14 (Bug fixes — index rebuilds, Contacts grant, EventKit store) — READY TO EXECUTE
 Plans: 05.6-01/02/03/04 are merged after review and green CI. Plan 05 is implemented and awaits device acceptance; plan 06 (the owner probe sitting) ran unattended in reduced form on 2026-11-21. Phase 05.4 is complete (2026-11-06).
-Status: Phase 05.14 inserted; Phase 05.13 has gaps (G1 waits for #685)
+Status: Ready to execute Phase 05.14; Phase 05.13 has gaps (G1 waits for #685)
 Phase 05.2 is complete (2026-11-19, verification passed). 20 of 20 plans executed. The 05.2-20 sitting (build 13417ee, 2026-11-19) passed: `drafts_copy` `none` on the original that ends with an inline image, Drafts clean at +2 and +15 min; #348, #516 and #589 are closed. G-05.2-5 and G-05.2-6 are closed by the owner's answers, without device evidence (05.2-20-SUMMARY.md). The window-check refusal seen at the sitting is #607.
 Migration verification: 3097 tests passed on Python 3.14; 105 integration tests deselected; lint and formatting passed.
 Both signed bundle slices passed import, stream, entitlement, and runtime checks. Signed arm64 installation, bounded reads, one Mail recovery route, and a 6.087-second tool call passed at 7bc8607. [Notarization and physical Intel installation](overnight/2026-11-04-notarization-intel-acceptance.md) passed at the same runtime source. On build 3dd93b2, the read-only device suite passed (19 passed, 0 failed), and a real frontend survived a daemon restart and an outage ([05.4 UAT](phases/05.4-mcp-2-fastmcp-4-migration/05.4-UAT.md)).
@@ -272,5 +272,5 @@ Items acknowledged and deferred at milestone close, most recent first:
 ## Session Continuity
 
 Last session: 2026-12-11
-Stopped at: Phase 05.14 inserted (bugs before features): #685 (two overlapping index rebuilds crash the daemon), #674 (doctor misses the Contacts data grant), #671 (a suspected stale EventKit store). Owner decision 2026-12-11 on gap 05.13-08-G1: m11 not exercised is not accepted; #685 is fixed first. Next: /gsd-plan-phase 05.14, execute it, then /gsd-plan-phase 05.13 --gaps (M11 with two calls, PM-99 to PM-102). mcp-golden-pre-sitting is deleted; mcp-golden stays granted and frozen. Open for the owner: the private runner (ACC-05), the golden rebuild with the smtp step. Phase 05.12 plan 09 stays paused until the harness meets the gate.
-Resume file: .planning/ROADMAP.md (Phase 05.14)
+Stopped at: Phase 05.14 planned: 4 plans in 2 waves (01 #685, 02 #674, 03 #671 in wave 1; 04 the VM acceptance of a signed build in wave 2). #671 is confirmed in a VM clone (only the event-calendar list is stale; reset() at a job start fixes it). Follow-up #696 (the read-only hint on a deleted calendar) is filed, out of scope. Owner decision 2026-12-11 on gap 05.13-08-G1: m11 not exercised is not accepted; #685 is fixed first. Next: /gsd-execute-phase 05.14, then /gsd-plan-phase 05.13 --gaps (M11 with two calls, PM-99 to PM-102). mcp-golden stays granted and frozen; mcp-golden-pre-sitting is deleted. Open for the owner: the private runner (ACC-05), the golden rebuild with the smtp step. Phase 05.12 plan 09 stays paused until the harness meets the gate.
+Resume file: .planning/phases/05.14-bug-fixes-overlapping-index-rebuilds-crash-the-daemon-685-do/05.14-01-PLAN.md

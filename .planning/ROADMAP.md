@@ -701,10 +701,16 @@ Bugs precede features (owner, 2026-10-11). Owner decision (Andrei, 2026-12-11): 
   2. `doctor()` reads the Contacts surface as not OK when the Contacts data grant is missing and as OK when it is present, and it never waits on a prompt for it (FIX-38).
   3. Issue #671 has a recorded verdict from a VM clone, with the run's evidence; if the cause is confirmed, a read after an outside change sees the change without a daemon restart (FIX-39).
   4. The verification gate of AGENTS.md passes on develop after each merge.
-**Plans:** 0 plans
+**Plans:** 0/4 plans executed
 
 Plans:
-- [ ] TBD (run /gsd-plan-phase 05.14 to break down)
+**Wave 1**
+- [ ] 05.14-01-PLAN.md — FIX-37: one index build at a time, a rebuild that clears in place, the used-bytes cap; the Message-ID sidecar the same (#685)
+- [ ] 05.14-02-PLAN.md — FIX-38: `doctor()` reads the Contacts data grant on the `contacts` surface, and `doctor(request=True)` asks for it, through `run_native` (#674)
+- [ ] 05.14-03-PLAN.md — FIX-39: `eventkit.store()` resets the one store at each later job start (#671, confirmed in a VM clone)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 05.14-04-PLAN.md — VM acceptance of the three fixes on one signed build of develop, machine only
 
 ### Phase 05.10: Tool surface — parameter descriptions, verb_noun names, merged duplicates and error codes (#514, #502) (INSERTED)
 
