@@ -110,6 +110,11 @@ surface may still shift between minor versions.
   minutes. A tool call that runs at the restart ends with the uncertain-outcome warning and is
   not repeated. Each MCP client must reconnect. An open never restarts a daemon that does not
   answer yet. After 300 s, an alert names Login Items and the restart command.
+- **A calendar made or deleted outside the daemon shows at the next read** (#671). The daemon
+  kept one EventKit store and never read it again. A calendar made in Calendar or by another
+  process stayed absent from `calendars` until a restart, and a deleted one stayed listed, so a
+  write to it failed. Now each Calendar and Reminders call re-reads the saved state at its start.
+  The first calendar read of a call takes about 50 ms more.
 
 ## [0.16.1] - 2026-11-19 — The reply paste check
 
