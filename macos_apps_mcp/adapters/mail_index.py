@@ -1829,10 +1829,17 @@ def fts_search(fts_db: Path, query: str, limit: int = 200) -> list[str]:
     conn = sqlite3.connect(f"file:{fts_db}?mode=ro", uri=True)
     conn.execute("PRAGMA busy_timeout=5000")  # wait out a concurrent build, don't error
     try:
-        rows = conn.execute(
-            "SELECT message_id FROM bodies WHERE bodies MATCH ? LIMIT ?",
-            (fts_query, limit),
-        ).fetchall()
+        try:
+            rows = conn.execute(
+                "SELECT message_id FROM bodies WHERE bodies MATCH ? LIMIT ?",
+                (fts_query, limit),
+            ).fetchall()
+        except sqlite3.OperationalError as e:
+            # The first build creates the file before its tables (#685): no table yet
+            # means nothing indexed yet. Every other sqlite error still raises.
+            if "no such table" in str(e):
+                return []
+            raise
         return [r[0] for r in rows]
     finally:
         conn.close()

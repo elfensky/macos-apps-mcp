@@ -8,6 +8,7 @@ so the overlap is the same on every run (an event, not a sleep).
 """
 
 import json
+import logging
 import sqlite3
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from macos_apps_mcp.adapters import mail_index
+from macos_apps_mcp.errors import NativeError
 from tests.test_mail_index import _write_emlx
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -134,3 +136,35 @@ def test_body_rebuild_keeps_the_file_a_reader_holds(tmp_path):
         assert held.execute("SELECT count(*) FROM bodies").fetchone()[0] == 2
     finally:
         held.close()
+
+
+def test_body_build_lock_wait_ends_in_native_error(tmp_path, monkeypatch, caplog):
+    root = _mail_tree(tmp_path, 1)
+    monkeypatch.setattr(mail_index, "_BUILD_WAIT_S", 0.05)
+    caplog.set_level(logging.INFO, logger="macos_apps_mcp")
+    assert mail_index._BUILD_LOCK.acquire(blocking=False)
+    try:
+        with pytest.raises(NativeError, match="another body-index build"):
+            mail_index.build_body_index(
+                mail_root=root, fts_db=tmp_path / "mail_fts.sqlite"
+            )
+    finally:
+        mail_index._BUILD_LOCK.release()
+    records = [r for r in caplog.records if r.name == "macos_apps_mcp"]
+    assert [r.levelno for r in records] == [logging.INFO]
+
+
+def test_body_build_releases_the_lock_after_an_error(tmp_path, monkeypatch):
+    root = _mail_tree(tmp_path, 3)
+    db = tmp_path / "mail_fts.sqlite"
+
+    def boom(raw):
+        raise RuntimeError("parse failed")
+
+    with monkeypatch.context() as m:
+        m.setattr(mail_index, "parse_emlx", boom)
+        with pytest.raises(RuntimeError, match="parse failed"):
+            mail_index.build_body_index(mail_root=root, fts_db=db)
+    assert not mail_index._BUILD_LOCK.locked()
+    res = mail_index.build_body_index(mail_root=root, fts_db=db)
+    assert res["indexed"] == 3

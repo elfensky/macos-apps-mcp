@@ -338,6 +338,28 @@ def test_fts_search_reads_during_open_build_write(tmp_path):
         writer.close()
 
 
+def test_fts_search_without_a_bodies_table_returns_empty(tmp_path):
+    # #685: the first build creates the file before its tables, so a body search in
+    # that window finds a file with no `bodies` table: "nothing indexed yet".
+    fts = tmp_path / "mail_fts.sqlite"
+    conn = sqlite3.connect(fts)
+    conn.execute("CREATE TABLE other(x)")
+    conn.commit()
+    conn.close()
+    assert mail_index.fts_search(fts, "invoice") == []
+
+
+def test_fts_search_keeps_other_sqlite_errors(tmp_path):
+    # The "no such table" catch is narrow: any other sqlite error still raises.
+    fts = tmp_path / "mail_fts.sqlite"
+    conn = sqlite3.connect(fts)
+    conn.execute("CREATE TABLE bodies(x)")
+    conn.commit()
+    conn.close()
+    with pytest.raises(sqlite3.OperationalError):
+        mail_index.fts_search(fts, "invoice")
+
+
 def test_build_body_index_skips_vanished_file(tmp_path, monkeypatch):
     # Mail.app can expunge/rename a .emlx between rglob() enumerating it and us
     # reading it. That must skip the one vanished file, not abort the whole run.
