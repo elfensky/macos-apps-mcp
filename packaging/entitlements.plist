@@ -6,4 +6,7 @@
        (request is silently instant-denied without it — no prompt, no TCC row).
        Reminders needs no equivalent. Found during #71 on-device acceptance. -->
   <key>com.apple.security.personal-information.calendars</key><true/>
+  <!-- Same for Contacts data (#674): a hardened-runtime app needs the Address Book
+       resource-access entitlement before CNContactStore shows its prompt. -->
+  <key>com.apple.security.personal-information.addressbook</key><true/>
 </dict></plist>
