@@ -217,6 +217,7 @@ def test_off_adapter_gets_no_apple_event(monkeypatch):
         runtime, "run_osascript", lambda _src, app, **kw: apps.append(app) or "ok"
     )
     monkeypatch.setattr(doctor, "app_process_info", lambda app: None)
+    monkeypatch.setattr(runtime, "contacts_authorization", lambda: 3)
     by_name = {s["surface"]: s for s in doctor._automation_surfaces(request=True)}
     assert by_name["mail"] == {
         "surface": "mail",
@@ -287,6 +288,7 @@ def test_summary_counts_only_probed_surfaces(monkeypatch):
     monkeypatch.setattr(
         doctor, "_mail_index_surface", lambda: ok("mail_index", "fda", True, "ok")
     )
+    monkeypatch.setattr(runtime, "contacts_authorization", lambda: 3)
     _mock_grants(monkeypatch, None)
     monkeypatch.setattr(
         deploy, "agent_status", lambda: (_ for _ in ()).throw(Exception("no bundle"))

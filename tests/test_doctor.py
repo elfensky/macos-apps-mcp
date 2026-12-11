@@ -17,6 +17,7 @@ import macos_apps_mcp.doctor as doc
 from macos_apps_mcp import runtime
 from macos_apps_mcp.errors import (
     ACCESSIBILITY_PANE,
+    PRIVACY_PANE,
     AppNotRunning,
     AutomationDenied,
     FullDiskAccessDenied,
@@ -178,6 +179,92 @@ def test_automation_live_check_survives_a_broken_seam(monkeypatch, tmp_path, exc
         assert type(exc).__name__ in s["remediation"]
     _all_granted(monkeypatch, tmp_path)
     assert doc.diagnose(request=False)["surfaces"]
+
+
+# --- #674: the Contacts data grant on the contacts surface -------------------------
+
+
+def _contacts_surface(request: bool = False) -> dict:
+    return next(
+        s
+        for s in doc._automation_surfaces(request=request)
+        if s["surface"] == "contacts"
+    )
+
+
+@pytest.mark.parametrize(
+    ("code", "word"),
+    [
+        (0, "not_determined"),
+        (1, "restricted"),
+        (2, "denied"),
+        (4, "limited"),
+        (7, "unknown(7)"),
+    ],
+)
+def test_contacts_surface_needs_the_data_grant(monkeypatch, code, word):
+    fake_automation(monkeypatch, 0, contacts=code)
+    surfaces = doc._automation_surfaces(request=False)
+    contacts = next(s for s in surfaces if s["surface"] == "contacts")
+    assert contacts["ok"] is False and contacts["status"] == "granted"
+    assert contacts["kind"] == "automation"
+    assert contacts["data_grant"] == word
+    assert f"{PRIVACY_PANE} → Contacts" in contacts["remediation"]
+    assert all("data_grant" not in s for s in surfaces if s is not contacts)
+
+
+def test_contacts_surface_ok_with_the_data_grant(monkeypatch, tmp_path):
+    fake_automation(monkeypatch, 0, contacts=3)
+    contacts = _contacts_surface()
+    assert contacts["ok"] is True and contacts["status"] == "granted"
+    assert contacts["data_grant"] == "authorized"
+    assert "remediation" not in contacts
+    _all_granted(monkeypatch, tmp_path)
+    report = doc.diagnose(request=False)
+    assert report["summary"] == "all 12 surfaces OK"
+
+
+@pytest.mark.parametrize(
+    "exc", [OSError("dlopen"), ImportError("no Contacts"), AttributeError("no symbol")]
+)
+def test_contacts_data_probe_error_keeps_the_automation_verdict(monkeypatch, exc):
+    fake_automation(monkeypatch, -1744)  # not asked: ok None, a remediation of its own
+
+    def broken():
+        raise exc
+
+    monkeypatch.setattr(runtime, "contacts_authorization", broken)
+    contacts = _contacts_surface()
+    assert contacts["data_grant"] == "probe_error"
+    assert contacts["ok"] is None and contacts["status"] == "not_asked"
+    assert "has not been asked yet" in contacts["remediation"]
+    assert "Contacts data" not in contacts["remediation"]
+
+
+def test_contacts_data_with_automation_denied_names_both(monkeypatch):
+    fake_automation(monkeypatch, -1743, contacts=2)
+    contacts = _contacts_surface()
+    assert contacts["ok"] is False and contacts["status"] == "denied"
+    text = contacts["remediation"]
+    assert f"{PRIVACY_PANE} → Automation" in text
+    assert f"{PRIVACY_PANE} → Contacts" in text
+    assert text.index("→ Automation") < text.index("→ Contacts")
+
+
+def test_contacts_adapter_off_reads_no_data_grant(monkeypatch):
+    monkeypatch.setenv("MACOS_APPS_ADAPTERS_OFF", "contacts")
+    fake_automation(monkeypatch, 0)
+
+    def boom():
+        raise AssertionError("the contacts data seam must not be read: adapter off")
+
+    monkeypatch.setattr(runtime, "contacts_authorization", boom)
+    monkeypatch.setattr(runtime, "request_contacts_access", boom, raising=False)
+    monkeypatch.setattr(runtime, "run_osascript", lambda *a, **k: "AppName")
+    for request in (False, True):
+        contacts = _contacts_surface(request)
+        assert contacts["status"] == "adapter_off"
+        assert "data_grant" not in contacts
 
 
 # --- FIX-16 (#348): the Accessibility surface ----------------------------------------

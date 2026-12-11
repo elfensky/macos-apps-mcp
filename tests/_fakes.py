@@ -227,10 +227,13 @@ class FakeMail:
         )
 
 
-def fake_automation(monkeypatch, rc: int = -600, *, trusted: bool = True) -> list[str]:
-    """The shared fake for the two live grant checks: ``runtime.automation_permission``
-    (Automation) and ``runtime.accessibility_trusted`` (Accessibility, answers
-    ``trusted``).
+def fake_automation(
+    monkeypatch, rc: int = -600, *, trusted: bool = True, contacts: int = 3
+) -> list[str]:
+    """The shared fake for the three live grant checks: ``automation_permission``
+    (Automation), ``accessibility_trusted`` (Accessibility, answers ``trusted``) and
+    ``contacts_authorization`` (the Contacts data status, answers ``contacts``; ``3`` is
+    authorized, the neutral default), all on ``runtime``.
 
     Returns the list the fake appends each bundle id to. ``-600`` reads as "not
     running", the neutral default."""
@@ -242,4 +245,5 @@ def fake_automation(monkeypatch, rc: int = -600, *, trusted: bool = True) -> lis
 
     monkeypatch.setattr(runtime, "automation_permission", _fake)
     monkeypatch.setattr(runtime, "accessibility_trusted", lambda: trusted)
+    monkeypatch.setattr(runtime, "contacts_authorization", lambda: contacts)
     return calls

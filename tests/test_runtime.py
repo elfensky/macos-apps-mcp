@@ -46,6 +46,8 @@ from macos_apps_mcp.runtime import (
 # The seam's own self-tests bind the real function at import time: the conftest lock
 # replaces ``runtime.automation_permission`` in every unit test.
 _REAL_AUTOMATION_PERMISSION = runtime.automation_permission
+# Same for the Contacts data status seam (#674).
+_REAL_CONTACTS_AUTHORIZATION = runtime.contacts_authorization
 # Same for the two Accessibility seams of the Mail reply flow (#348).
 _REAL_ACCESSIBILITY_TRUSTED = runtime.accessibility_trusted
 _REAL_COMPOSE_INSERT = runtime.compose_insert
@@ -652,6 +654,75 @@ def test_automation_permission_runs_on_the_worker_and_waits_behind_it(monkeypatc
     assert threads and all(n.startswith("mac-native") for n in threads)
 
 
+# --- #674: the Contacts data status seam --------------------------------------------
+
+
+def _fake_contacts(monkeypatch, status=3, threads=None):
+    """A stand-in ``Contacts`` module: records the thread of each status read and the
+    calls made, so a test can prove the read never asks."""
+    calls: list[str] = []
+
+    class _Store:
+        @classmethod
+        def authorizationStatusForEntityType_(cls, entity):  # noqa: N802
+            calls.append(f"status:{entity}")
+            if threads is not None:
+                threads.append(threading.current_thread().name)
+            return status
+
+    mod = types.SimpleNamespace(CNContactStore=_Store, CNEntityTypeContacts=0)
+    monkeypatch.setitem(sys.modules, "Contacts", mod)
+    return calls
+
+
+def test_contacts_authorization_returns_the_status_and_never_asks(monkeypatch):
+    calls = _fake_contacts(monkeypatch, status=2)
+    assert _REAL_CONTACTS_AUTHORIZATION() == 2
+    assert calls == ["status:0"]  # one status read; no request method exists to call
+
+
+def test_contacts_authorization_runs_on_the_worker_and_waits_behind_it(monkeypatch):
+    threads: list[str] = []
+    _fake_contacts(monkeypatch, status=3, threads=threads)
+    release = threading.Event()
+    started = threading.Event()
+
+    def _hold():
+        started.set()
+        release.wait(10)
+
+    held = runtime._executor.submit(_hold)
+    assert started.wait(5)
+    result: list[int] = []
+    t = threading.Thread(target=lambda: result.append(_REAL_CONTACTS_AUTHORIZATION()))
+    t.start()
+    t.join(0.2)
+    assert t.is_alive() and not result  # queued behind the held worker
+    release.set()
+    held.result(5)
+    t.join(5)
+    assert result == [3]
+    assert threads and all(n.startswith("mac-native") for n in threads)
+
+
+def test_contacts_authorization_refuses_off_macos_before_any_import(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delitem(sys.modules, "Contacts", raising=False)
+    with pytest.raises(UnsupportedPlatform):
+        _REAL_CONTACTS_AUTHORIZATION()
+    assert "Contacts" not in sys.modules
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="loads the Contacts framework")
+def test_the_contacts_framework_imports_with_the_status_class_method():
+    # O10: no new dependency. pyobjc-framework-Contacts is locked through osxphotos;
+    # this imports it and reads two names, and makes no store call.
+    import Contacts
+
+    assert hasattr(Contacts.CNContactStore, "authorizationStatusForEntityType_")
+    assert isinstance(Contacts.CNEntityTypeContacts, int)
+
+
 # --- GATE-02: runtime's public surface is exactly the native door -------------------
 
 
@@ -695,6 +766,7 @@ def test_runtime_public_surface_is_the_native_door(monkeypatch):
         "automation_permission",
         "accessibility_trusted",
         "compose_insert",
+        "contacts_authorization",
         "mac_region",
         "mail_attribution_stamp",
         "log",

@@ -679,6 +679,29 @@ def automation_permission(bundle_id: str) -> int:
     return _probe() if on_worker() else run_native(_probe)
 
 
+def contacts_authorization() -> int:
+    """The ``CNAuthorizationStatus`` of THIS process for Contacts data (#674): ``0`` not
+    determined, ``1`` restricted, ``2`` denied, ``3`` authorized, ``4`` limited.
+
+    Never prompts: it reads the status class method and nothing else. Safe on or off
+    the worker; like ``automation_permission`` it dispatches itself, so it waits behind
+    a job that holds the one worker. The framework is ``pyobjc-framework-Contacts``,
+    locked through ``osxphotos``.
+    """
+    require_macos()
+
+    def _read() -> int:
+        import Contacts  # lazy: the server must import off macOS
+
+        return int(
+            Contacts.CNContactStore.authorizationStatusForEntityType_(
+                Contacts.CNEntityTypeContacts
+            )
+        )
+
+    return _read() if on_worker() else run_native(_read)
+
+
 # --- FIX-16 (#348): the Accessibility seams of the Mail reply flow -----------------
 #
 # Facts section 4e is the recipe; the phase 05.2 `reply_gui_probe.py` (in
