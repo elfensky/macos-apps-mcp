@@ -4,16 +4,16 @@ milestone: v0.11.0
 current_phase: "05.13"
 current_phase_name: VM acceptance harness
 status: executing
-stopped_at: "Phase 05.13: 7 of 8 plans are merged: plan 03 (PR 670), plan 01 (PR 672, PR 676), plan 02 (PR 677, fix PR 681), plan 04 (PR 678, fix PR 680), plan 05 (PR 683, fix PRs 684 and 687), plan 06 (PR 686, fix PR 690) and plan 07 (PR 688, fix PR 689). Every merged PR had an independent probe review; the findings and fixes are in 05.13-POSTMERGE-REVIEW.md. Open product issues: #674, #685. Next: plan 08, the first full run on public builds."
+stopped_at: "Phase 05.13: 8 of 8 plans are executed and every PR is merged (PRs 670 to 693). The first full run (plan 08, develop dc7e527) read harness ok; 13 of 14 keys meet the RELEASING gate rule, m11 reads not exercised (gap 05.13-08-G1, the graceful-stop case of issue #685). The verifier reads gaps_found 6/8; the phase code review has 4 warnings (PM-99 to PM-102). Next: the owner decides G1 (accept m11 not exercised under a stated rule, or first repair the crash of issue #685), then /gsd-plan-phase 05.13 --gaps. Open for the owner: the private runner (ACC-05), removing mcp-golden-pre-sitting, the golden rebuild with the smtp step. Phase 05.12 plan 09 stays paused until the harness meets the gate."
 last_updated: "2026-12-09T22:43:48.136Z"
 state_head: 27457747c6981d7b2c0860f66c666e2183068440
 progress:
   total_phases: 22
   completed_phases: 11
   total_plans: 120
-  completed_plans: 117
-last_activity: 2026-12-10
-last_activity_desc: "Phase 05.13: waves 3 and 4 merged (plan 05 the open checks, plan 06 the Mail checks, plan 07 the private-check hook and RELEASING)."
+  completed_plans: 118
+last_activity: 2026-12-11
+last_activity_desc: "Phase 05.13: plan 08 first full run (harness ok, m11 not exercised); verifier gaps_found 6/8; phase code review 4 warnings."
 ---
 
 # Project State
@@ -37,7 +37,7 @@ Discovery follow-up: 3475 default tests passed; independent review repeated 64 f
 The November 1 incident did not occur on MCP 2. The clipboard observation of #543 is #589 (FIX-26) in Phase 05.2.
 [Installed evidence](overnight/2026-11-04-installed-acceptance.md) separates each completed check from remaining acceptance.
 
-Progress: 117 of 120 plan files have completion summaries (Phase 05.13: 8 plans, 7 executed). The roadmap records eleven phase closures.
+Progress: 118 of 120 plan files have completion summaries (Phase 05.13: 8 plans, 8 executed; gaps found). The roadmap records eleven phase closures.
 Their verification fingerprints are stale against current source. These counts do not establish current-build acceptance.
 
 ## Performance Metrics
