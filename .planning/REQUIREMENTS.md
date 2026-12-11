@@ -85,6 +85,14 @@ The ten review bugs #572 to #581 were implemented before it in PR #584, without 
 - [ ] **FIX-35**: The open guard gaps of #581 are closed: the script compile check and the timeout tripwires cover every script in the package, no test asserts a dead constant, a real send in the integration suite needs its opt-in, the default suite creates no real `EKEventStore`, and the tool layer has a dispatch test over `registry.TOOLS`. Parts that PR #584 already closed are confirmed, not redone.
 - [ ] **FIX-36**: The read path of the reply sweep is bounded on crafted mail: a long run of combining characters cannot make the text normalization take quadratic time, an oversized header block or stored message is not parsed, and a parser error of one row stays `unproven` for that row only. Each bound has a timed test, and the verdict of the sweep does not change for mail that Mail itself wrote (#626).
 
+### Bugs — Phase 05.14
+
+FIX-37 to FIX-39 are the product bugs that the Phase 05.13 harness found (2026-12-10). The owner put #685 first (2026-12-11).
+
+- [ ] **FIX-37**: Two overlapping `mail_index_bodies` calls, with or without `rebuild=True`, do not crash the daemon: the builds run one at a time in the process, and a rebuild never deletes a sidecar file that another connection holds open. A `mail_search(body=…)` read during a rebuild answers without a crash. The Message-ID sidecar of `mail_index_ids(rebuild=True)` holds the same rule. A hermetic test with two threads holds each case (#685).
+- [ ] **FIX-38**: `doctor()` reports the Contacts data grant for the Contacts surface: without it the surface is not OK and names the Contacts pane, with it the surface is OK. `doctor()` never waits on a prompt for this grant (#674).
+- [ ] **FIX-39**: The stale-store suspicion of #671 is confirmed or refuted in a clone of `mcp-golden`, and the verdict with its evidence is recorded on the issue. A confirmed cause gets a fix: a calendar, an event or a reminder list made outside the daemon is seen by the next read without a restart (#671).
+
 ### Release acceptance — Phase 05.13
 
 ACC-01 to ACC-07 come from the approved design of the VM acceptance harness (2026-12-09).
@@ -282,6 +290,9 @@ Which phases cover which requirements. Updated during roadmap creation.
 | FIX-34 | Phase 05.12 | Pending |
 | FIX-35 | Phase 05.12 | Pending |
 | FIX-36 | Phase 05.12 | Pending |
+| FIX-37 | Phase 05.14 | Pending |
+| FIX-38 | Phase 05.14 | Pending |
+| FIX-39 | Phase 05.14 | Pending |
 | ACC-01 | Phase 05.13 | Pending |
 | ACC-02 | Phase 05.13 | Pending |
 | ACC-03 | Phase 05.13 | Pending |
@@ -299,8 +310,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 **Coverage:**
 
-- v1 requirements: 86 total
-- Mapped to phases: 86
+- v1 requirements: 89 total
+- Mapped to phases: 89
 - Unmapped: 0 ✓
 
 **Phase totals:** Phase 1: 10 · Phase 2: 3 · Phase 02.1: 4 · Phase 3: 11 · Phase 03.1: 6 · Phase 4: 6 · Phase 04.1: 4 · Phase 5: 2 · Phase 05.1: 3 · Phase 05.4: 1 · Phase 05.2: 6 · Phase 05.6: 7 · Phase 05.12: 10 · Phase 05.13: 7 · Phase 6: 6
