@@ -2680,10 +2680,9 @@ class MailAdapter:
         whose file is absent is retried next run), self-healing on a Mail index
         rebuild. Never launches Mail, never writes in Mail's data.
 
-        ``rebuild=True`` starts from an empty sidecar — the recovery move when the
-        sidecar itself is suspect; a plain re-run already re-harvests everything
-        unmapped and self-heals via INSERT OR REPLACE."""
+        ``rebuild=True`` clears the sidecar in place and harvests everything again —
+        the recovery move when the sidecar itself is suspect; a plain re-run already
+        re-harvests everything unmapped and self-heals via INSERT OR REPLACE. The file
+        is never deleted (#685), and builds run one at a time."""
         path = mail_index.require_index_path()
-        if rebuild:
-            mail_ids.sidecar_path().unlink(missing_ok=True)
-        return mail_ids.build(path)
+        return mail_ids.build(path, rebuild=rebuild)

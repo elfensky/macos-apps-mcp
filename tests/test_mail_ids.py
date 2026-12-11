@@ -278,7 +278,7 @@ def test_adapter_index_ids_requires_a_store(monkeypatch):
         MailAdapter().index_ids()
 
 
-def test_adapter_index_ids_delegates_and_rebuild_unlinks(tmp_path, monkeypatch):
+def test_adapter_index_ids_passes_rebuild_and_keeps_the_file(tmp_path, monkeypatch):
     import macos_apps_mcp.adapters.mail as mail_mod
 
     index = tmp_path / "Envelope Index"
@@ -289,11 +289,30 @@ def test_adapter_index_ids_delegates_and_rebuild_unlinks(tmp_path, monkeypatch):
     monkeypatch.setattr(mail_mod.mail_ids, "sidecar_path", lambda: side)
     calls = []
     monkeypatch.setattr(
-        mail_mod.mail_ids, "build", lambda path: calls.append(path) or {"ok": 1}
+        mail_mod.mail_ids,
+        "build",
+        lambda path, *, rebuild=False: calls.append((path, rebuild)) or {"ok": 1},
     )
     assert MailAdapter().index_ids(rebuild=True) == {"ok": 1}
-    assert calls == [index]
-    assert not side.exists()  # rebuild starts from an empty sidecar
+    assert calls == [(index, True)]
+    assert (
+        side.exists()
+    )  # the build clears in place (#685); the adapter deletes nothing
+
+
+def test_build_rebuild_without_a_sidecar_is_a_fresh_build(tree):
+    index, side, data = tree
+    _fake_index(
+        index,
+        [(1, f"imap://{ACCT}/INBOX")],
+        [(10, 100, 1, 0), (11, 101, 1, 0)],
+    )
+    _write_emlx(data / "10.emlx", "<a@x>")
+    _write_emlx(data / "11.emlx", "<b@x>")
+    assert not side.exists()
+    res = mail_ids.build(index, sidecar_db=side, rebuild=True)
+    assert res["harvested"] == 2
+    assert _sidecar_rows(side) == {100: "<a@x>", 101: "<b@x>"}
 
 
 def test_cli_role_dispatches(monkeypatch, capsys, tmp_path):
