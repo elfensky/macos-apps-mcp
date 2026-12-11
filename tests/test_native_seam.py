@@ -132,7 +132,8 @@ def test_the_tripwire_sees_the_native_modules():
 def test_unit_tests_cannot_reach_a_seam_unfaked(seam):
     # a unit test that forgets to fake a seam must fail closed, not spawn a real
     # process or write a real tempfile against a live app.
-    with pytest.raises(AssertionError, match=seam):
+    # the Contacts seams fail the test outright (pytest.fail): doctor catches Exception
+    with pytest.raises((AssertionError, pytest.fail.Exception), match=seam):
         getattr(runtime, seam)("x")
 
 
