@@ -3,6 +3,9 @@ TCC calls (those are the D-08 device proof owned by plan 01-08)."""
 
 from __future__ import annotations
 
+import ast
+import pathlib
+import textwrap
 import threading
 from datetime import datetime
 from types import SimpleNamespace
@@ -122,6 +125,106 @@ def test_store_failed_reset_fails_only_that_job(monkeypatch):
     assert eventkit._store is first  # the store object stays
     assert run_native(store) is first  # the next job resets again and gets it
     assert len(fake.resets) == 2
+
+
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+
+
+def _own_nodes(node: ast.AST):
+    """The nodes of one function body, without the bodies of nested functions."""
+    for child in ast.iter_child_nodes(node):
+        yield child
+        if not isinstance(child, _SCOPES):
+            yield from _own_nodes(child)
+
+
+def _store_calls_per_job(source: str) -> list[tuple[str, int, str]]:
+    """Check the one-store-per-job rule (#671). Return (function, line, problem) for
+    each function that calls ``store()`` more than once, or outside its first statement
+    (after a docstring and any nonlocal/global): a reset between a fetch and a save
+    invalidates the fetched object."""
+    problems: list[tuple[str, int, str]] = []
+    for fn in ast.walk(ast.parse(source)):
+        if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        calls = [
+            n
+            for n in _own_nodes(fn)
+            if isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Name)
+            and n.func.id == "store"
+        ]
+        if not calls:
+            continue
+        body = list(fn.body)
+        if (
+            body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+        ):
+            body = body[1:]  # the docstring
+        while body and isinstance(body[0], ast.Nonlocal | ast.Global):
+            body = body[1:]
+        if len(calls) != 1:
+            problems.append((fn.name, calls[1].lineno, "calls store() more than once"))
+        elif not body or calls[0] not in set(_own_nodes(body[0])):
+            problems.append(
+                (fn.name, calls[0].lineno, "store() is not the first statement")
+            )
+    return problems
+
+
+_STORE_JOB_FILES = (
+    "macos_apps_mcp/adapters/calendar.py",
+    "macos_apps_mcp/adapters/reminders.py",
+    "macos_apps_mcp/eventkit.py",
+)
+
+
+def test_each_eventkit_job_calls_store_once():
+    # 16 adapter jobs plus request_access and request_access_each.
+    root = pathlib.Path(__file__).resolve().parent.parent
+    jobs = 0
+    for rel in _STORE_JOB_FILES:
+        source = (root / rel).read_text()
+        problems = _store_calls_per_job(source)
+        assert not problems, (
+            f"{rel}: {problems} - a reset between a fetch and a save of one job "
+            "invalidates the fetched object (#671); call store() once, first"
+        )
+        jobs += sum(
+            1
+            for fn in ast.walk(ast.parse(source))
+            if isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef)
+            and any(
+                isinstance(n, ast.Call)
+                and isinstance(n.func, ast.Name)
+                and n.func.id == "store"
+                for n in _own_nodes(fn)
+            )
+        )
+    assert jobs >= 18
+
+
+def test_the_store_call_check_flags_a_bad_job():
+    twice = "def job():\n    a = store()\n    b = store()\n"
+    late = "def job():\n    x = 1\n    s = store()\n"
+    good = textwrap.dedent(
+        """
+        def job():
+            \"\"\"doc\"\"\"
+            nonlocal x
+            s = store()
+            return s
+        """
+    )
+    assert [p[2] for p in _store_calls_per_job(twice)] == [
+        "calls store() more than once"
+    ]
+    assert [p[2] for p in _store_calls_per_job(late)] == [
+        "store() is not the first statement"
+    ]
+    assert _store_calls_per_job(good) == []
 
 
 def test_unit_lock_refuses_the_real_store_and_its_by_name_copies():
