@@ -226,7 +226,14 @@ def test_contacts_surface_ok_with_the_data_grant(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "exc", [OSError("dlopen"), ImportError("no Contacts"), AttributeError("no symbol")]
+    "exc",
+    [
+        OSError("dlopen"),
+        ImportError("no Contacts"),
+        AttributeError("no symbol"),
+        RuntimeError("objc"),
+        TypeError("bad arg"),
+    ],
 )
 def test_contacts_data_probe_error_keeps_the_automation_verdict(monkeypatch, exc):
     fake_automation(monkeypatch, -1744)  # not asked: ok None, a remediation of its own
@@ -303,6 +310,31 @@ def test_request_true_requests_only_when_not_determined(monkeypatch):
     calls.clear()
     contacts = _contacts_surface(request=True)
     assert calls == [] and contacts["data_grant"] == "denied"
+
+
+def test_a_raising_request_seam_reports_probe_error_and_never_raises(monkeypatch):
+    fake_automation(monkeypatch, 0, contacts=0)
+    monkeypatch.setattr(runtime, "run_osascript", lambda *a, **k: "AppName")
+
+    def broken(timeout):
+        raise RuntimeError("objc.error stand-in")
+
+    monkeypatch.setattr(runtime, "request_contacts_access", broken)
+    assert _contacts_surface(request=True)["data_grant"] == "probe_error"
+
+
+def test_not_determined_text_depends_on_whether_it_was_just_asked(monkeypatch):
+    fake_automation(monkeypatch, 0, contacts=0)
+    monkeypatch.setattr(runtime, "run_osascript", lambda *a, **k: "AppName")
+    monkeypatch.setattr(runtime, "request_contacts_access", lambda timeout: None)
+    live = _contacts_surface(request=False)["remediation"]
+    asked = _contacts_surface(request=True)["remediation"]
+    assert "not asked yet" in live and "run doctor(request=True)" in live
+    assert "unanswered" in asked and "not asked yet" not in asked
+    assert "run doctor(request=True)" not in asked
+    assert (
+        f"{PRIVACY_PANE} → Contacts" in live and f"{PRIVACY_PANE} → Contacts" in asked
+    )
 
 
 def test_request_timeout_reports_the_status_read_after_it(monkeypatch):
@@ -914,14 +946,26 @@ def test_report_stays_under_token_budget(monkeypatch, tmp_path, role, state, pro
     )
     monkeypatch.setattr(doc.deploy, "_TCC_DB", db)
     monkeypatch.setattr(doc.deploy, "_TCC_SYSTEM_DB", tmp_path / "absent" / "TCC.db")
-    # #674: the longest of every Automation status times the two longest Contacts data
-    # statuses (0 not determined, 2 denied) on the contacts surface; the request seam
-    # answers nothing, so a probed run still reads not determined.
+    # #674: the longest of every Automation status (and the raising seam) times the two
+    # longest Contacts data statuses (0 not determined, 2 denied) on the contacts
+    # surface; the request seam answers nothing, so a probed run still reads not
+    # determined.
     monkeypatch.setattr(runtime, "request_contacts_access", lambda timeout: None)
     report, case = {}, ""
-    for rc in (-1743, -600, -1744, -1708):
+
+    def broken(bundle_id):
+        raise AttributeError("no symbol")  # the longest exception name of the branch
+
+    for rc in (-1743, -600, -1744, -1708, "raises"):
         for contacts in (0, 2):
-            fake_automation(monkeypatch, rc, trusted=False, contacts=contacts)
+            fake_automation(
+                monkeypatch,
+                rc if rc != "raises" else 0,
+                trusted=False,
+                contacts=contacts,
+            )
+            if rc == "raises":
+                monkeypatch.setattr(runtime, "automation_permission", broken)
             candidate = doc.diagnose(request=probes)
             if len(json.dumps(candidate, ensure_ascii=False)) > len(
                 json.dumps(report, ensure_ascii=False)
