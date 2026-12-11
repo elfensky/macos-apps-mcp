@@ -215,8 +215,7 @@ def _live_automation(name: str, app: str) -> dict:
             "automation",
             None,
             "probe_error",
-            f"Automation check failed ({type(e).__name__}); run "
-            "doctor(request=True) to probe by Apple Event.",
+            f"Automation check failed ({type(e).__name__}): try doctor(request=True).",
         )
     status, ok = _AE_STATUS.get(rc, ("probe_error", None))
     remediation = _AE_REMEDIATION.get(status, "").format(app=app, rc=rc)
@@ -249,7 +248,7 @@ def _contacts_data(request: bool) -> tuple[str, bool | None, str | None]:
             with contextlib.suppress(NativeError):
                 runtime.request_contacts_access(timeout=_PROBE_TIMEOUT)
             code = runtime.contacts_authorization()
-    except (OSError, AttributeError, ImportError, NativeError):
+    except Exception:  # objc.error, RuntimeError, ...: report, never raise
         return "probe_error", None, None
     word = _CN_STATUS.get(code, f"unknown({code})")
     if code == 3:
@@ -523,8 +522,8 @@ def diagnose(request: bool = False) -> dict:
     """Per-surface macOS permission + health report with exact remediation (#48).
 
     ``request=False`` (default) is read-only and prompt-free. ``request=True`` also
-    triggers the EventKit consent prompt and runs the Automation probes. Refuses off
-    macOS with ``UnsupportedPlatform``.
+    triggers the EventKit consent prompt and the Contacts data prompt (when never asked)
+    and runs the Automation probes. Refuses off macOS with ``UnsupportedPlatform``.
     """
     runtime.require_macos()
     # Read before other probes: they can call state_dir() and repair it.
