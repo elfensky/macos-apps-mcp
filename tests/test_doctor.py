@@ -21,6 +21,7 @@ from macos_apps_mcp.errors import (
     AppNotRunning,
     AutomationDenied,
     FullDiskAccessDenied,
+    NativeTimeout,
     SchemaDrift,
 )
 from tests._fakes import fake_automation
@@ -237,7 +238,7 @@ def test_contacts_data_probe_error_keeps_the_automation_verdict(monkeypatch, exc
     contacts = _contacts_surface()
     assert contacts["data_grant"] == "probe_error"
     assert contacts["ok"] is None and contacts["status"] == "not_asked"
-    assert "has not been asked yet" in contacts["remediation"]
+    assert "not asked yet" in contacts["remediation"]
     assert "Contacts data" not in contacts["remediation"]
 
 
@@ -265,6 +266,55 @@ def test_contacts_adapter_off_reads_no_data_grant(monkeypatch):
         contacts = _contacts_surface(request)
         assert contacts["status"] == "adapter_off"
         assert "data_grant" not in contacts
+
+
+def _fake_request(monkeypatch, state):
+    """A status seam that reads ``state`` and a request seam that grants access."""
+    calls: list[float] = []
+
+    def request(timeout):
+        calls.append(timeout)
+        state["code"] = 3
+
+    monkeypatch.setattr(runtime, "contacts_authorization", lambda: state["code"])
+    monkeypatch.setattr(runtime, "request_contacts_access", request)
+    monkeypatch.setattr(runtime, "run_osascript", lambda *a, **k: "AppName")
+    return calls
+
+
+def test_default_doctor_never_requests_the_contacts_grant(monkeypatch, tmp_path):
+    _all_granted(monkeypatch, tmp_path)
+    fake_automation(monkeypatch, 0)
+    calls = _fake_request(monkeypatch, {"code": 0})
+    report = doc.diagnose(request=False)
+    assert calls == []
+    contacts = next(s for s in report["surfaces"] if s["surface"] == "contacts")
+    assert contacts["data_grant"] == "not_determined" and contacts["ok"] is False
+
+
+def test_request_true_requests_only_when_not_determined(monkeypatch):
+    fake_automation(monkeypatch, 0)
+    state = {"code": 0}
+    calls = _fake_request(monkeypatch, state)
+    contacts = _contacts_surface(request=True)
+    assert calls == [doc._PROBE_TIMEOUT]
+    assert contacts["data_grant"] == "authorized" and contacts["ok"] is True
+    state["code"] = 2
+    calls.clear()
+    contacts = _contacts_surface(request=True)
+    assert calls == [] and contacts["data_grant"] == "denied"
+
+
+def test_request_timeout_reports_the_status_read_after_it(monkeypatch):
+    fake_automation(monkeypatch, 0, contacts=0)
+    monkeypatch.setattr(runtime, "run_osascript", lambda *a, **k: "AppName")
+
+    def hung(timeout):
+        raise NativeTimeout("the prompt got no answer; do not retry immediately")
+
+    monkeypatch.setattr(runtime, "request_contacts_access", hung)
+    contacts = _contacts_surface(request=True)  # does not raise
+    assert contacts["data_grant"] == "not_determined" and contacts["ok"] is False
 
 
 # --- FIX-16 (#348): the Accessibility surface ----------------------------------------
@@ -796,15 +846,15 @@ def test_report_stays_under_token_budget(monkeypatch, tmp_path, role, state, pro
     )
     # Acceptance: output stays under ~2k tokens. Worst case = everything denied (longest
     # remediation strings). ~4 chars/token, so 2k tokens ≈ 8k chars. The largest
-    # request=False live report (daemon, not-built state), with the Accessibility
-    # surface NOT granted (#348, FIX-16) measures, per status of the six Automation
-    # surfaces: not_running 7477, denied 7466, not_asked 7459, probe_error 7411
-    # (OSStatus -1708); with Accessibility granted the same cases read 7236, 7225,
-    # 7218 and 7170 (re-measured with the per-permission restart note, 05.2-14, 10
-    # chars longer than before). not_running is the worst case, so 7500 keeps 23 chars
-    # of margin (the Accessibility remediation names both panes, as the reply tools'
-    # refusal does): a `ps` executable name longer by 23 chars would fail it. The next
-    # text added to a surface must shorten something here, never raise 7500.
+    # report (daemon, not-built state), with the Accessibility surface NOT granted
+    # (#348, FIX-16), is measured below for every Automation status times the two
+    # longest Contacts data statuses (#674: 0 not determined, 2 denied). With the
+    # Contacts data status not determined it reads 7478 live (request=False) and 7485
+    # probed (request=True, where the prompt stays unanswered); denied reads shorter.
+    # Task 05.14-02 shortened the four Automation remediation texts that repeat once
+    # per app to pay for `data_grant` and the Contacts sentence, so 7500 keeps 15 chars
+    # of margin: a `ps` executable name longer by 15 chars would fail it. The next text
+    # added to a surface must shorten something here, never raise 7500.
     if role == "daemon":
         # The daemon adds the dashboard keys, and the deny-list is operator input:
         # pending deltas both ways and many unknown names (PM-05, #421 review).
@@ -864,9 +914,19 @@ def test_report_stays_under_token_budget(monkeypatch, tmp_path, role, state, pro
     )
     monkeypatch.setattr(doc.deploy, "_TCC_DB", db)
     monkeypatch.setattr(doc.deploy, "_TCC_SYSTEM_DB", tmp_path / "absent" / "TCC.db")
-    # O14: the live path (request=False) with every app denied, the longest live text.
-    fake_automation(monkeypatch, -1743, trusted=False)
-    report = doc.diagnose(request=probes)
+    # #674: the longest of every Automation status times the two longest Contacts data
+    # statuses (0 not determined, 2 denied) on the contacts surface; the request seam
+    # answers nothing, so a probed run still reads not determined.
+    monkeypatch.setattr(runtime, "request_contacts_access", lambda timeout: None)
+    report, case = {}, ""
+    for rc in (-1743, -600, -1744, -1708):
+        for contacts in (0, 2):
+            fake_automation(monkeypatch, rc, trusted=False, contacts=contacts)
+            candidate = doc.diagnose(request=probes)
+            if len(json.dumps(candidate, ensure_ascii=False)) > len(
+                json.dumps(report, ensure_ascii=False)
+            ):
+                report, case = candidate, f"rc {rc}, contacts {contacts}"
     assert report["deployment"]["grant_identities"]["kTCCServiceAppleEvents"]
     assert "doctor(request=True)" in report["deployment"]["note"]  # the #318 why, once
     sizes = {k: len(json.dumps(v, ensure_ascii=False)) for k, v in report.items()}
@@ -875,7 +935,7 @@ def test_report_stays_under_token_budget(monkeypatch, tmp_path, role, state, pro
         for k, v in report["deployment"].items()
     }
     largest = sorted(sizes.items(), key=lambda kv: -kv[1])[:8]
-    assert len(json.dumps(report, ensure_ascii=False)) < 7500, largest
+    assert len(json.dumps(report, ensure_ascii=False)) < 7500, (case, largest)
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="loads CoreServices")

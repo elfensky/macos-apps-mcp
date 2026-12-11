@@ -399,8 +399,9 @@ def _no_real_osascript(request, monkeypatch):
     Covers every seam name — ``run_osascript``, ``body_file``, ``tracked_run``,
     ``photos_db``, ``automation_permission``, ``accessibility_trusted``,
     ``compose_insert`` (the last two drive AX, CoreGraphics and the general pasteboard
-    for the Mail reply flow, #348), ``contacts_authorization`` (the Contacts data
-    status, #674) — and only reaches code that calls each
+    for the Mail reply flow, #348), ``contacts_authorization`` and
+    ``request_contacts_access`` (the Contacts data status and its one-time request,
+    #674) — and only reaches code that calls each
     one qualified (``runtime.<seam>``); adapters still holding a module-global copy are
     unaffected. A test's own
     ``monkeypatch.setattr(runtime, <seam>, ...)`` simply overrides this fixture (last
@@ -421,6 +422,7 @@ def _no_real_osascript(request, monkeypatch):
         "accessibility_trusted",
         "compose_insert",
         "contacts_authorization",
+        "request_contacts_access",
     ):
 
         def _refuse(*_args, _seam=seam, **_kwargs):

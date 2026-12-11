@@ -18,6 +18,7 @@ explicit report line carrying the same directive.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import stat
@@ -191,20 +192,14 @@ _AE_STATUS = {
     -600: ("not_running", None),
 }
 _AE_REMEDIATION = {
-    # Short on purpose: it repeats once per app and the report has a budget (#674).
+    # Short on purpose: each text repeats once per app and the report has a budget
+    # (#674; test_report_stays_under_token_budget measures the four of them).
     "denied": f"Switch {{app}} on in {PRIVACY_PANE} → Automation.",
     "not_asked": (
-        "{app} has not been asked yet: run doctor(request=True) with someone at the "
-        "screen (one-time dialog)."
+        "{app} not asked yet: run doctor(request=True) with someone at the screen."
     ),
-    "not_running": (
-        "{app} is not running, so its Automation state cannot be told yet: open "
-        "{app}, then run doctor again."
-    ),
-    "probe_error": (
-        "Automation check returned OSStatus {rc}; run doctor(request=True) to probe "
-        "by Apple Event."
-    ),
+    "not_running": "{app} is not running: open it, then run doctor again.",
+    "probe_error": ("Automation check gave OSStatus {rc}: try doctor(request=True)."),
 }
 
 
@@ -249,20 +244,27 @@ def _contacts_data(request: bool) -> tuple[str, bool | None, str | None]:
     """
     try:
         code = runtime.contacts_authorization()
+        if request and code == 0:
+            # the read below reports what the prompt left
+            with contextlib.suppress(NativeError):
+                runtime.request_contacts_access(timeout=_PROBE_TIMEOUT)
+            code = runtime.contacts_authorization()
     except (OSError, AttributeError, ImportError, NativeError):
         return "probe_error", None, None
     word = _CN_STATUS.get(code, f"unknown({code})")
     if code == 3:
         return word, True, None
     # Short on purpose: the report has a budget (#674); `data_grant` carries the word.
-    if code == 0:
+    if code == 0 and request:  # asked just now, and the prompt got no answer
+        fix = f"unanswered: answer its dialog or see {_CONTACTS_PANE}."
+    elif code == 0:
         fix = (
-            "not asked yet: run doctor(request=True) with someone at the screen; "
+            "not asked yet: run doctor(request=True) at the screen; "
             f"see {_CONTACTS_PANE}."
         )
     else:
         fix = f"{word}: switch it on in {_CONTACTS_PANE}."
-    return word, False, f"Contacts data access is {fix}"
+    return word, False, f"Contacts access {fix}"
 
 
 def _automation_surfaces(request: bool) -> list[dict]:
