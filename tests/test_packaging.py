@@ -52,9 +52,13 @@ def test_plugin_marketplace_contract():
     assert "version" not in manifest
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
     mcp = json.loads((ROOT / "plugin/.mcp.json").read_text())
-    assert mcp["mcpServers"] == {
-        "macos-apps": {"command": "uvx", "args": [project["name"]]}
-    }
+    # The plugin runs one exact release, never "the newest": a new upload reaches a
+    # plugin user only when this pin moves. The pin names a PUBLISHED version, so it
+    # moves after the PyPI publish (docs/RELEASING.md), not with the bump.
+    server = mcp["mcpServers"]["macos-apps"]
+    assert mcp["mcpServers"] == {"macos-apps": server} and server["command"] == "uvx"
+    (requirement,) = server["args"]
+    assert re.fullmatch(rf"{re.escape(project['name'])}==\d+\.\d+\.\d+", requirement)
     skill = (ROOT / "plugin/skills/macos-apps/SKILL.md").read_text()
     names = set(re.findall(r"`([a-z][a-z_]*)`", skill))
     assert len(names) >= 8
