@@ -1506,11 +1506,15 @@ def run_shortcut(
     return _shortcuts.run_shortcut(name, input_text, dry_run=dry_run).as_dict()
 
 
-@_additive_tool(audit="open", adapter="safari", permission="Automation")
-def safari_open(url: str) -> dict[str, str]:
+@_send_tool("safari", audit="open", permission="Automation")
+def safari_open(url: str, dry_run: bool = True) -> dict[str, str]:
     """Open a URL in a new Safari tab; adds https:// if no scheme (http/https only).
-    Side effect (opens a tab); needs Automation access for Safari. See safari_tabs."""
-    return _safari.open_url(url).as_dict()
+    OUTBOUND: the request carries the URL (and what it holds) off this machine, so the
+    tool is registered only when MACOS_APPS_ALLOW_SEND names `safari`. `dry_run`
+    DEFAULTS TO TRUE: it reports the URL that WOULD open and makes no native call; pass
+    `dry_run=False` to open. Side effect (opens a tab); needs Automation access for
+    Safari. See safari_tabs."""
+    return _safari.open_url(url, dry_run=dry_run).as_dict()
 
 
 @_additive_tool(audit="control", adapter="music", permission="Automation")

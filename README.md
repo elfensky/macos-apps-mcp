@@ -20,7 +20,8 @@ Writes are tiered and audited; deletes, moves and sends preview first. macOS onl
 
 - **Local.** No telemetry, and no network requests of its own: only a local unix socket (shim to daemon) and the
   dashboard on 127.0.0.1. Three tools reach past the Mac through the apps, when called: the send tools (off by
-  default) send through Mail, `safari_open` opens a page, and `run_shortcut` runs a Shortcut that can call the web.
+  default) send through Mail, `safari_open` (off by default) opens a page, and `run_shortcut` runs a Shortcut that
+  can call the web.
 - **Three tiers.** Read, write and outbound. Send tools are absent until you enable them per app:
   `macos-apps-mcp allow-send mail` (daemon) or `MACOS_APPS_ALLOW_SEND=mail` (stdio). `MACOS_APPS_READ_ONLY=1`
   registers reads only and wins over both.
@@ -218,7 +219,7 @@ open a compose window for you to review. Outbound (`send_mail`, `reply_all`,
 |------|------|-------|
 | `create_contact` | given_name, family_name, organization | |
 | `run_shortcut` | name **or** id, optional `input_text` | runs a Shortcut; returns a bounded output snippet |
-| `safari_open` | url | opens in a new tab; bare host → `https://`; only `http`/`https` allowed |
+| `safari_open` | url, `dry_run` | **gated** by `MACOS_APPS_ALLOW_SEND` (`safari`); `dry_run` defaults to `True`; opens in a new tab; bare host → `https://`; only `http`/`https` allowed |
 | `export_photo` | photo id, `dest_dir` inside the allowed root | writes the edited still (the original when there is no edit) as a new file, name `<original stem>_<id prefix>.<ext>`, never overwritten, capped at 250 MiB; a photo only in iCloud is `absent` (nothing is downloaded); videos refused, a Live Photo exports its still only; additive, audited |
 
 ### Read-only mode

@@ -36,7 +36,6 @@ _DEVELOP_ADDITIVE = frozenset(
         "create_reminder_list",
         "create_event",
         "create_contact",
-        "safari_open",
         "create_draft",
         "mail_reply",
         "create_note",
@@ -59,6 +58,7 @@ _DEVELOP_DESTRUCTIVE = frozenset(
         "delete_event",
         "delete_note",
         "run_shortcut",
+        "safari_open",  # send tier: the URL leaves this machine
         "update_note",
         "delete_draft",
         "move_mail",
@@ -546,6 +546,7 @@ def test_dry_run_defaults_match_d02():
         "delete_event",
         "delete_note",
         "update_note",
+        "safari_open",
     }
     assert got["update_mail_status"] is False
     assert got["run_shortcut"] is False
