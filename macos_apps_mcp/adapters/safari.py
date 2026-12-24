@@ -92,8 +92,11 @@ class SafariAdapter:
         repeat past MAX_TABS, cf. contacts) if enumeration itself ever gets slow."""
         return _parse(runtime.run_osascript(_TABS))[:MAX_TABS]
 
-    def open_url(self, url: str) -> Pointer:
-        """Open ``url`` in a new Safari tab (a new window if none is open)."""
+    def open_url(self, url: str, *, dry_run: bool = False) -> Pointer:
+        """Open ``url`` in a new Safari tab (a new window if none is open). A dry run
+        reports the normalized URL and makes no native call."""
         u = _normalize_url(url)
+        if dry_run:
+            return Pointer(id=u, summary=clean_summary(f"would open {u}"), deeplink=u)
         runtime.run_osascript(_OPEN, u)
         return Pointer(id=u, summary=clean_summary(f"opened {u}"), deeplink=u)

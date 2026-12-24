@@ -33,6 +33,10 @@ reporting the wrong version). A missed `server.json` lists a stale version in th
 - `packaging/Info.plist` → `CFBundleShortVersionString`
 - `server.json` → `version` and `packages[0].version`
 
+A fourth place moves later: `plugin/.mcp.json` pins the exact release that the plugin runs
+(`macos-apps-mcp==X.Y.Z`). Move that pin in a follow-up PR after PyPI holds the version: the plugin is read
+from the default branch, and a pin to a version that PyPI does not hold stops the plugin.
+
 `.planning/ROADMAP.md` § Releases has one line per minor release, and the roadmap page reads it (2026-11-17). An
 `X.Y.0` cut while phases of its release are still open changes no status: the line stays `🚧`, and the bump PR updates
 its `Next:` and `Waits for:` lines. When GSD has marked the last phase of the release done, the next bump PR turns the

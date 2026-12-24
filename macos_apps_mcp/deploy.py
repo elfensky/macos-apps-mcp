@@ -771,8 +771,7 @@ def allow_send(argv: list[str]) -> None:
         print(current or "off")
         return
     value = "" if argv[0] in ("off", "none", "") else argv[0]
-    _ALLOW_SEND_FILE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _ALLOW_SEND_FILE.write_text(value)
+    _atomic_write(_ALLOW_SEND_FILE, value)  # mode 0600, and no half-written gate
     # Registration happens at import, so the running daemon still has the old gate.
     # No agent registered (stdio-only user) → nothing to restart, and that is fine.
     kick = _kickstart()

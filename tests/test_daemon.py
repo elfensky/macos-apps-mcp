@@ -562,6 +562,8 @@ def test_shim_forwards_client_and_records_resolved_dry_run(sockdir, monkeypatch)
     def delete_x(id: str, dry_run: bool = True) -> dict:
         return {"id": id, "dry_run": dry_run}
 
+    # The shim holds MACOS_APPS_READ_ONLY itself; this tracer calls a write tool.
+    monkeypatch.delenv("MACOS_APPS_READ_ONLY", raising=False)
     records: list[dict] = []
     monkeypatch.setattr(au, "audit_write", records.append)
     monkeypatch.setattr(au, "usage_log", lambda tool: None)
@@ -880,3 +882,8 @@ def test_serve_answers_daemon_identity_on_its_socket(sockdir, monkeypatch):
     monkeypatch.setenv("MACOS_APPS_MCP_SOCKET", str(p))
     assert "ok" in _serve_and_ping(p)
     assert deploy._daemon_identity() == (doctor.version(), doctor.build_stamp())
+    # Each start records the outbound gate it registered, so the audit log shows each
+    # gate change.
+    gate = [r for r in au.read_all() if r.get("op") == "gate"]
+    assert gate and gate[-1]["tool"] == "daemon"
+    assert gate[-1]["args"] == {"outbound": registry.outbound_status()["registered"]}

@@ -955,6 +955,7 @@ def send_mail(
     from_address: str | None = None,
     draft_id: str = "",
     dry_run: bool = True,
+    confirm: str = "",
 ) -> dict:
     """SEND mail — this leaves your machine and cannot be recalled.
 
@@ -978,6 +979,8 @@ def send_mail(
     `dry_run` DEFAULTS TO TRUE: the first call previews the resolved envelope. The
     preview shape is the same for every send tool here — {action, to, cc, bcc, from,
     subject, source, body_chars, html}. Pass `dry_run=False` to actually send.
+    The preview returns a `confirm` value; the real send needs `dry_run=False` AND that
+    value, with the same arguments: a send whose content no preview showed is refused.
     Addresses are comma-separated (or a list). `from_address` picks the sending
     account and must be an address one of Mail's accounts owns (matched
     case-insensitively; `Name <addr>` accepted).
@@ -996,6 +999,7 @@ def send_mail(
         from_address=from_address,
         draft_id=draft_id,
         dry_run=dry_run,
+        confirm=confirm,
     )
 
 
@@ -1006,11 +1010,14 @@ def reply_all(
     body: str,
     include_quote: bool = True,
     dry_run: bool = True,
+    confirm: str = "",
 ) -> dict:
     """Reply-all to a message and SEND it — this leaves your machine (Automation +
     Accessibility).
 
     `dry_run` DEFAULTS TO TRUE: preview first, then pass `dry_run=False` to send.
+    The preview returns a `confirm` value; the real send needs `dry_run=False` AND that
+    value, with the same arguments: a send whose content no preview showed is refused.
     message_id is the RFC822 id from a mail read and mailbox is REQUIRED — the `folder`
     value from the SAME search result, passed back VERBATIM (an opaque
     `imap://<uuid>/<path>` token; the five canonical names also work). Mail builds its
@@ -1050,14 +1057,20 @@ def reply_all(
     Mail's Outbox and Sent before retrying.
     Registered ONLY when MACOS_APPS_ALLOW_SEND enables the mail adapter. Needs
     Automation access for Mail and Accessibility for macos-apps-mcp."""
-    return _mail.reply_all(message_id, mailbox, body, include_quote, dry_run=dry_run)
+    return _mail.reply_all(
+        message_id, mailbox, body, include_quote, dry_run=dry_run, confirm=confirm
+    )
 
 
 @_send_tool("mail", permission="Automation")
-def forward_mail(message_id: str, mailbox: str, to: str, dry_run: bool = True) -> dict:
+def forward_mail(
+    message_id: str, mailbox: str, to: str, dry_run: bool = True, confirm: str = ""
+) -> dict:
     """Forward a message and SEND it — this leaves your machine.
 
     `dry_run` DEFAULTS TO TRUE: preview first, then pass `dry_run=False` to send.
+    The preview returns a `confirm` value; the real send needs `dry_run=False` AND that
+    value, with the same arguments: a send whose content no preview showed is refused.
     mailbox is REQUIRED — the `folder` value from the SAME search result that gave you
     message_id, passed back VERBATIM (an opaque `imap://<uuid>/<path>` token; the five
     canonical names also work).
@@ -1067,7 +1080,7 @@ def forward_mail(message_id: str, mailbox: str, to: str, dry_run: bool = True) -
     you want to add your own commentary, use `send_mail` instead. `to` is
     comma-separated. Registered ONLY when MACOS_APPS_ALLOW_SEND enables the mail
     adapter. Needs Automation access for Mail."""
-    return _mail.forward(message_id, mailbox, to, dry_run=dry_run)
+    return _mail.forward(message_id, mailbox, to, dry_run=dry_run, confirm=confirm)
 
 
 @_read_tool(adapter="notes", permission="Automation")
@@ -1506,11 +1519,15 @@ def run_shortcut(
     return _shortcuts.run_shortcut(name, input_text, dry_run=dry_run).as_dict()
 
 
-@_additive_tool(audit="open", adapter="safari", permission="Automation")
-def safari_open(url: str) -> dict[str, str]:
+@_send_tool("safari", audit="open", permission="Automation")
+def safari_open(url: str, dry_run: bool = True) -> dict[str, str]:
     """Open a URL in a new Safari tab; adds https:// if no scheme (http/https only).
-    Side effect (opens a tab); needs Automation access for Safari. See safari_tabs."""
-    return _safari.open_url(url).as_dict()
+    OUTBOUND: the request carries the URL (and what it holds) off this machine, so the
+    tool is registered only when MACOS_APPS_ALLOW_SEND names `safari`. `dry_run`
+    DEFAULTS TO TRUE: it reports the URL that WOULD open and makes no native call; pass
+    `dry_run=False` to open. Side effect (opens a tab); needs Automation access for
+    Safari. See safari_tabs."""
+    return _safari.open_url(url, dry_run=dry_run).as_dict()
 
 
 @_additive_tool(audit="control", adapter="music", permission="Automation")

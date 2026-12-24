@@ -6,7 +6,27 @@ surface may still shift between minor versions.
 
 ## [Unreleased]
 
+### Changed
+
+- **`safari_open` is an outbound tool.** It is absent until `macos-apps-mcp allow-send` (daemon) or
+  `MACOS_APPS_ALLOW_SEND` (stdio) names `safari`, and `dry_run` defaults to `True`: the first call reports the
+  URL that would open. To keep the tool, add `safari` to the gate (for example `allow-send mail,safari`).
+- **A real send needs the `confirm` value of its preview.** The preview of `send_mail`, `reply_all` and
+  `forward_mail` returns `confirm`. The call with `dry_run=False` gives it back with the same arguments. A
+  send that matches no preview is refused, and a server restart voids old previews.
+- **`note_bodies` follows the note list.** A note that the list does not show (Recently Deleted, purged, no
+  folder) gets no body.
+- **A body-index build removes the text of messages that left Mail.** A moved message keeps its text. The
+  first build after the upgrade reads each mail file once more.
+- **`MACOS_APPS_READ_ONLY` in a client config works under the daemon.** The shim of that client lists and
+  serves the read tools only.
+- **The plugin runs one exact release** (`macos-apps-mcp==X.Y.Z` in `plugin/.mcp.json`). The pin moves after
+  each PyPI publish (`docs/RELEASING.md`).
+
 ### Added
+
+- **Each daemon start writes one audit record with the outbound gate it registered**, so the audit log shows
+  each change of the gate.
 
 - **Each open of the app logs the page it opened** (Phase 05.13). One line per open that
   reaches the browser call, in `~/.local/state/macos-apps-mcp/open.log`: the time, whether a
