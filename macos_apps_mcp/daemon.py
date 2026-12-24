@@ -301,8 +301,10 @@ def serve() -> None:
         # setting it here is for embedders/tests only, not the gate itself.
         "daemon"
     )
+    from . import audit, registry
     from .server import mcp  # late: importing server pulls the adapter tree
 
+    audit.gate_record(registry.outbound_status()["registered"])
     global dashboard_state
     add_identity_route(mcp)
     path = socket_path()
