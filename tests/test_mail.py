@@ -497,6 +497,7 @@ def test_send_dry_run_touches_nothing(monkeypatch):
     out = mail.MailAdapter().send(
         "a@b.com", "Hi", "body text", cc="c@d.com", from_address="me@corp.com"
     )
+    assert len(out.pop("confirm")) == 16  # the value a commit must give back
     # #160: ONE would_send shape across every send tool — fixed keys, so a caller
     # writes one dry-run handler. `action`/`source` replaced the per-tool
     # reply_to/forwarding/reply_all spellings.
@@ -675,6 +676,7 @@ def test_reply_all_dry_run_reads_recipients_only(monkeypatch):
 
     _patch_run(monkeypatch, fake)
     out = mail.MailAdapter().reply_all("<orig@x>", "inbox", "Sounds good")
+    assert len(out.pop("confirm")) == 16  # the value a commit must give back
     # #160: the SAME would_send keys `send` and `forward` report, plus #516's
     # `recipients_note`. to/cc are the REPLY's (the sender; everyone else on the
     # original minus this account's own address), `from` is a label, and `source` names

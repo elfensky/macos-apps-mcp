@@ -175,9 +175,9 @@ open a compose window for you to review. Outbound (`send_mail`, `reply_all`,
 | `mail_undo` | receipt, `dry_run` | replay a `move_mail`/`trash_mail` receipt in reverse; the undo is itself backed up and undoable. A receipt into a Gmail label or a unified name is refused, with how to restore by hand |
 | `update_mail_status` | ids (≤25), mailbox, `read`, `flagged`, `flag_color` | mark read/unread, flag (+colour). Re-issuing with the opposite value **is** the undo, so `dry_run` defaults to `False` |
 | `mail_duplicates` | `limit` | **report only** — per-mailbox redundant-copy counts + worst offenders. Cleanup is the `dedupe-mail` CLI below; this tool cannot delete |
-| `send_mail` | `to`, `subject`, `body`, `cc`, `bcc`, `html`, `from_address`, `dry_run` | **gated** by `MACOS_APPS_ALLOW_SEND`; `dry_run` defaults to `True` |
-| `reply_all` | `message_id`, `mailbox`, `body`, `include_quote`, `dry_run` | **gated**; native reply-all that keeps Mail's own quote, your text on top through Accessibility; sends only after the text is confirmed, then sweeps its own Drafts copy (`drafts_copy`) |
-| `forward_mail` | `message_id`, `mailbox`, `to`, `dry_run` | **gated**; original + attachments forwarded intact — no covering-note param (writing the body destroys both, device-verified) |
+| `send_mail` | `to`, `subject`, `body`, `cc`, `bcc`, `html`, `from_address`, `dry_run`, `confirm` | **gated** by `MACOS_APPS_ALLOW_SEND`; `dry_run` defaults to `True`; the real send needs the `confirm` value of its preview |
+| `reply_all` | `message_id`, `mailbox`, `body`, `include_quote`, `dry_run`, `confirm` | **gated**; native reply-all that keeps Mail's own quote, your text on top through Accessibility; sends only after the text is confirmed, then sweeps its own Drafts copy (`drafts_copy`); the real send needs the `confirm` value of its preview |
+| `forward_mail` | `message_id`, `mailbox`, `to`, `dry_run`, `confirm` | **gated**; original + attachments forwarded intact — no covering-note param (writing the body destroys both, device-verified); the real send needs the `confirm` value of its preview |
 
 ### Messages — content via chat.db (read-only; Full Disk Access)
 

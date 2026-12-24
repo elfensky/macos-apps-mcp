@@ -1228,6 +1228,7 @@ class MailAdapter:
         from_address: str | None = None,
         draft_id: str = "",
         dry_run: bool = True,
+        confirm: str | None = None,
     ) -> dict:
         """Send mail — the one path here that leaves this machine. Two mutually
         exclusive modes, and passing both RAISES rather than guessing which was meant:
@@ -1280,7 +1281,7 @@ class MailAdapter:
                     "gets sent, so this raises instead of guessing."
                 )
             outgoing = mail_outgoing.stored_draft(draft_id)
-            result = mail_outgoing.deliver(outgoing, dry_run=dry_run)
+            result = mail_outgoing.deliver(outgoing, dry_run=dry_run, confirm=confirm)
             if not dry_run:
                 result["draft_removed"] = self._drop_sent_draft(outgoing.source)
             return result
@@ -1295,6 +1296,7 @@ class MailAdapter:
                 from_address=from_address,
             ),
             dry_run=dry_run,
+            confirm=confirm,
         )
 
     def _drop_sent_draft(self, mid: str) -> bool:
@@ -1320,6 +1322,7 @@ class MailAdapter:
         body: str,
         include_quote: bool = True,
         dry_run: bool = True,
+        confirm: str | None = None,
     ) -> dict:
         """Reply-all to a message and SEND it. Mail's native reply verb sets the
         threading headers and builds the reply; ``include_quote`` (the default) keeps
@@ -1361,9 +1364,17 @@ class MailAdapter:
                 message_id, mailbox, body, include_quote=include_quote
             ),
             dry_run=dry_run,
+            confirm=confirm,
         )
 
-    def forward(self, message_id: str, mailbox: str, to, dry_run: bool = True) -> dict:
+    def forward(
+        self,
+        message_id: str,
+        mailbox: str,
+        to,
+        dry_run: bool = True,
+        confirm: str | None = None,
+    ) -> dict:
         """Forward a message and SEND it. The original message and its attachments are
         forwarded UNCHANGED — there is no way to attach a covering note, and no
         parameter that would let you try: writing `content` on a forward destroys the
@@ -1387,7 +1398,9 @@ class MailAdapter:
         in Mail's Outbox for minutes). Check ``outbox_pending``: non-zero means
         something is still queued and delivery is not confirmed."""
         return mail_outgoing.deliver(
-            mail_outgoing.forward_of(message_id, mailbox, to), dry_run=dry_run
+            mail_outgoing.forward_of(message_id, mailbox, to),
+            dry_run=dry_run,
+            confirm=confirm,
         )
 
     def reply(
