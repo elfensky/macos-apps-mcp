@@ -226,6 +226,9 @@ open a compose window for you to review. Outbound (`send_mail`, `reply_all`,
 
 Set `MACOS_APPS_READ_ONLY=1` (or `true` / `yes`) to register reads only — every write and action
 tool is skipped, a safe-deploy guard. (Reads may still open apps / read local stores.)
+Under the daemon, a value in an MCP client's config reaches only that client's shim: the shim then serves the
+daemon's read tools only. To make the daemon itself read-only for every client, set the variable for the daemon
+(`launchctl setenv`, or `EnvironmentVariables` in the plist).
 
 ### Turning adapters off
 

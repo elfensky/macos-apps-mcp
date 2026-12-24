@@ -562,6 +562,8 @@ def test_shim_forwards_client_and_records_resolved_dry_run(sockdir, monkeypatch)
     def delete_x(id: str, dry_run: bool = True) -> dict:
         return {"id": id, "dry_run": dry_run}
 
+    # The shim holds MACOS_APPS_READ_ONLY itself; this tracer calls a write tool.
+    monkeypatch.delenv("MACOS_APPS_READ_ONLY", raising=False)
     records: list[dict] = []
     monkeypatch.setattr(au, "audit_write", records.append)
     monkeypatch.setattr(au, "usage_log", lambda tool: None)

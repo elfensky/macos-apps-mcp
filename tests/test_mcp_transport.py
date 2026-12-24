@@ -19,6 +19,13 @@ from scripts.smoke_stream import WARNING, executions, probe_server, stdio_shim
 MODES = ["legacy", LATEST_MODERN_VERSION]
 
 
+@pytest.fixture(autouse=True)
+def _write_tier_shim(monkeypatch):
+    # The shim holds MACOS_APPS_READ_ONLY itself. These contracts call a write probe, so
+    # the suite's read-only tier (MACOS_APPS_READ_ONLY=1 pytest) must not reach them.
+    monkeypatch.delenv("MACOS_APPS_READ_ONLY", raising=False)
+
+
 class _Errors(Middleware):
     def __init__(self):
         self.errors = []
@@ -303,3 +310,21 @@ def test_warning_preserves_cause_and_leaves_other_errors_alone(cause):
             assert caught.value is error
 
     asyncio.run(go())
+
+
+def test_read_only_shim_serves_only_the_read_tier(monkeypatch):
+    # MACOS_APPS_READ_ONLY in a client config reaches the shim, never the daemon (#130):
+    # the shim holds it, by the daemon's readOnlyHint.
+    monkeypatch.setenv("MACOS_APPS_READ_ONLY", "1")
+    with probe_server() as (root, _):
+
+        async def go():
+            async with Client(daemon.build_shim(root / "s.sock")) as client:
+                names = {tool.name for tool in await client.list_tools()}
+                read = await client.call_tool("accept_text", {"text": "abc"})
+                with pytest.raises(ToolError, match="MACOS_APPS_READ_ONLY"):
+                    await client.call_tool("write_probe", {"id": "A", "dry_run": False})
+                return names, read.data
+
+        assert asyncio.run(go()) == ({"accept_text"}, 3)
+        assert executions(root, "write_probe") == 0
