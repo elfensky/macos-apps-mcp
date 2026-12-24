@@ -680,15 +680,34 @@ def test_get_bodies_decodes_via_sqlite(notestore):
     ]
 
 
-def test_get_bodies_gap_fills_undecodable_via_applescript(notestore, monkeypatch):
-    # p5's ZNOTEDATA fk (97) has no ZICNOTEDATA row → sqlite can't decode it → the id is
+def test_get_bodies_gap_fills_undecodable_via_applescript(tmp_path, monkeypatch):
+    # p20's ZNOTEDATA fk has no ZICNOTEDATA row → sqlite can't decode it → the id is
     # gap-filled via AppleScript, so it is NOT silently dropped.
-    pid = "x-coredata://STORE-UUID/ICNote/p5"
+    path = _make_notestore(tmp_path / "NoteStore.sqlite", extra_notes=[(20, "T", "s")])
+    monkeypatch.setattr(notes_mod, "NOTESTORE", path)
+    pid = "x-coredata://STORE-UUID/ICNote/p20"
     monkeypatch.setattr(
         runtime, "run_osascript", lambda *a: f"{pid}\x1ffrom applescript\x1e"
     )
     out = NotesAdapter().get_bodies([pid])
     assert out == [{"id": pid, "body": "from applescript"}]
+
+
+def test_get_bodies_gives_no_body_for_a_note_the_list_hides(tmp_path, monkeypatch):
+    # A purged note (p5), one in Recently Deleted (p7) and a folderless remnant (p8) are
+    # not listed, so their ids get no body: not from sqlite, not from the gap-fill.
+    path = _make_notestore(
+        tmp_path / "NoteStore.sqlite",
+        bodies={99: "live body", 97: "purged body", 96: "trashed body", 95: "orphan"},
+    )
+    monkeypatch.setattr(notes_mod, "NOTESTORE", path)
+
+    def no_gap_fill(*a):
+        raise AssertionError("a hidden note must not reach the AppleScript gap-fill")
+
+    monkeypatch.setattr(runtime, "run_osascript", no_gap_fill)
+    ids = [f"x-coredata://STORE-UUID/ICNote/p{n}" for n in (3, 5, 7, 8)]
+    assert NotesAdapter().get_bodies(ids) == [{"id": ids[0], "body": "live body"}]
 
 
 def test_get_bodies_store_unavailable_falls_back_whole_batch(tmp_path, monkeypatch):
