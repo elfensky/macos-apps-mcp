@@ -87,6 +87,8 @@ local, unauthenticated AES-GCM/HKDF path. The retained package is affected by X.
 X.509 modules are imported indirectly, so absence of imports is not the justification.
 Keep Dependabot alerts #2, #17 and #18 open. Reassess before enabling authentication, certificate-chain
 verification or PKCS#7 processing, or changing the relevant dependencies.
+Reassessed on 2026-12-29 for MCP 2.4.1 and FastMCP 4.2.11: the exception stays. The request-state codec is
+unchanged, and no installed package outside cryptography calls the affected operations.
 [Evidence, primary advisories and verification limits](../.planning/phases/05.4-mcp-2-fastmcp-4-migration/05.4-SECURITY.md).
 
 **eli14:** The toolbox contains defective attachments. The current job uses a different attachment, which passed its checks.
