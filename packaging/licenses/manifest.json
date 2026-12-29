@@ -26,7 +26,7 @@
     ]
   },
   "fastmcp-slim": {
-    "version": "4.2.0",
+    "version": "4.2.11",
     "distributions": [
       "fastmcp-slim"
     ],
@@ -36,22 +36,22 @@
     "sources": [
       {
         "name": "fastmcp-slim",
-        "version": "4.2.0",
-        "url": "https://files.pythonhosted.org/packages/a7/b7/ef6c9830adf73063b911b257ae6b295e40585e1024ba6a9d254fd3d9f060/fastmcp_slim-4.2.0.tar.gz",
-        "sha256": "01578f6d1a1423ca073e9d2ea4a193eed3ed9a5330e121fbcd9415511cfd1c0f",
+        "version": "4.2.11",
+        "url": "https://files.pythonhosted.org/packages/39/2b/7b369d779441ad654bb09792aeb0aabccc36bff23401413fc9cc51fb6429/fastmcp_slim-4.2.11.tar.gz",
+        "sha256": "0fd9cd6a10602eafe78359dc35d07d22fd11f6238d9fe837d8adf77370ddbfb2",
         "members": []
       },
       {
         "name": "fastmcp",
-        "version": "4.2.0",
-        "url": "https://files.pythonhosted.org/packages/a6/3f/bb84343d2fec87230659632b7c186c0f0424c9744ca24b11a994bb3d6907/fastmcp-4.2.0.tar.gz",
-        "sha256": "833508360b9a5db6ae3524cf12471b31716c210feee0c726a867e38c43a9287f",
+        "version": "4.2.11",
+        "url": "https://files.pythonhosted.org/packages/bb/f7/b554f5a347bad7e96aa6b0d40211273314fc5e239d61c6f8d6a48d44a88e/fastmcp-4.2.11.tar.gz",
+        "sha256": "85f89f73cc5fd942c7f7eb5f36716fc4addbe20d740c1e23886453eff46ec0b9",
         "members": [
-          "fastmcp-4.2.0/LICENSE"
+          "fastmcp-4.2.11/LICENSE"
         ]
       },
       {
-        "url": "https://github.com/PrefectHQ/fastmcp/tree/5e71792d8daf499325e3b747cc44cb04d4544119",
+        "url": "https://github.com/PrefectHQ/fastmcp/tree/4e9c1b931723bc9809c182c3fdc23944cbef2c0a",
         "notice_check": "Complete recursive release tree has LICENSE and no NOTICE file."
       }
     ]
