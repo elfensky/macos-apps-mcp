@@ -40,7 +40,7 @@ and depends on. Corrections welcome — open an issue.
 
 - **[Model Context Protocol](https://modelcontextprotocol.io)** — the open standard macos-apps-mcp
   implements (stewarded by Anthropic).
-- **[FastMCP](https://github.com/PrefectHQ/fastmcp)** (4.1.6) by **Jeremiah Lowin** / **PrefectHQ**
+- **[FastMCP](https://github.com/PrefectHQ/fastmcp)** (4.2.11) by **Jeremiah Lowin** / **PrefectHQ**
   (Apache-2.0) — the server framework macos-apps-mcp is built on.
 - **[PyObjC](https://github.com/ronaldoussoren/pyobjc)** by **Ronald Oussoren** and contributors
   (MIT) — the EventKit bindings the Calendar/Reminders adapters call into.
