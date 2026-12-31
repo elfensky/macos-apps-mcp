@@ -2,7 +2,7 @@
   "mcpServers": {
     "macos-apps": {
       "command": "uvx",
-      "args": ["macos-apps-mcp"]
+      "args": ["macos-apps-mcp==0.16.1"]
     }
   }
 }

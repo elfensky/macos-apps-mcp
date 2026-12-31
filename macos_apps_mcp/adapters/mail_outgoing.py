@@ -48,6 +48,9 @@ line plus a grep-test. There is nothing to pass, so there is nothing to get wron
 
 from __future__ import annotations
 
+import hmac
+import json
+import secrets
 import time
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -827,6 +830,9 @@ end run"""
 
 # --- the envelope --------------------------------------------------------------------
 
+# Keys the `confirm` value of a preview. Per process: a restart voids old previews.
+_CONFIRM_KEY = secrets.token_bytes(32)
+
 
 @dataclass(frozen=True)
 class Outgoing:
@@ -865,6 +871,15 @@ class Outgoing:
             envelope["recipients_note"] = self.recipients_note
         return envelope
 
+    def confirm_value(self) -> str:
+        """A keyed digest of all that this send carries (envelope, body, format). The
+        preview returns it and the commit must give it back, so a commit matches one
+        preview of the same content. It binds content; it is no proof that a person
+        read the preview."""
+        carried = {**self._envelope(), "body": self.body, "html": self.html}
+        text = json.dumps(carried, sort_keys=True, ensure_ascii=False)
+        return hmac.new(_CONFIRM_KEY, text.encode(), "sha256").hexdigest()[:16]
+
     def preview(self) -> dict:
         """The ONE ``would_send`` shape. Same keys for every action, so a caller writes
         one dry-run handler — and the two size/format facts a human approving a send
@@ -884,7 +899,7 @@ class Outgoing:
         return {"sent": True, **self._envelope()}
 
 
-def deliver(outgoing: Outgoing, *, dry_run: bool) -> dict:
+def deliver(outgoing: Outgoing, *, dry_run: bool, confirm: str | None = None) -> dict:
     """The one outbound path. ``dry_run`` returns the preview and CONSTRUCTS NOTHING
     (rule 1 at the module docstring); otherwise dispatch, then report the outbox truth.
 
@@ -893,7 +908,18 @@ def deliver(outgoing: Outgoing, *, dry_run: bool) -> dict:
     "make the preview cheap by moving the reads here". A builder's ``dispatch`` may
     return extra keys to report beside ``sent`` (``reply_all``'s ``drafts_copy``)."""
     if dry_run:
-        return outgoing.preview()
+        return {**outgoing.preview(), "confirm": outgoing.confirm_value()}
+    # The MCP tools always pass a string, so a tool call commits only what a preview
+    # of the same content showed. None is the in-process caller with no preview step.
+    if confirm is not None and not hmac.compare_digest(
+        confirm.encode(), outgoing.confirm_value().encode()
+    ):
+        raise ValueError(
+            "this send matches no preview. Call the tool with dry_run=True, show the "
+            "result to the user, then repeat the SAME call with dry_run=False and the "
+            "`confirm` value from that preview. Changed content needs a new preview, "
+            "and so does a server restart."
+        )
     extra = outgoing.dispatch()
     result = with_outbox_pending(outgoing.accepted())
     if extra:  # its own keys, so the outbox note stays

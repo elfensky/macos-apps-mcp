@@ -221,6 +221,56 @@ def test_partial_that_fills_in_is_reindexed_without_duplicating(tmp_path):
     assert mail_index.fts_search(fts, "attachment") == ["<c@x>"]
 
 
+def test_build_body_index_drops_the_text_of_a_message_that_left_mail(tmp_path):
+    """A mail deleted in Mail leaves the sidecar; a moved one stays."""
+    root = tmp_path / "Mail"
+    msgs = root / "V10/acct/INBOX.mbox/Data/Messages"
+    filed = root / "V10/acct/Filed.mbox/Data/Messages"
+    msgs.mkdir(parents=True)
+    filed.mkdir(parents=True)
+    _write_emlx(msgs / "1.emlx", "<gone@x>", "private deleted text")
+    _write_emlx(msgs / "2.emlx", "<moved@x>", "moved text")
+    _write_emlx(msgs / "3.emlx", "<kept@x>", "kept text")
+    fts = tmp_path / "mail_fts.sqlite"
+    mail_index.build_body_index(mail_root=root, fts_db=fts, max_bytes=10**9)
+    (msgs / "1.emlx").unlink()
+    (msgs / "2.emlx").rename(filed / "9.emlx")
+    mail_index.build_body_index(mail_root=root, fts_db=fts, max_bytes=10**9)
+    with sqlite3.connect(fts) as conn:
+        left = {r[0] for r in conn.execute("SELECT message_id FROM bodies")}
+        paths = conn.execute("SELECT count(*) FROM indexed_files").fetchone()[0]
+    assert left == {"<moved@x>", "<kept@x>"} and paths == 2
+    raw = b"".join(p.read_bytes() for p in tmp_path.glob("mail_fts.sqlite*"))
+    assert b"private deleted text" not in raw  # secure_delete: no text in free pages
+
+
+def test_build_body_index_upgrades_an_index_made_before_the_prune(tmp_path):
+    """An old sidecar has no message_id column: the next build adds it, reads each file
+    once more, and keeps every body of a file that is still there."""
+    root = tmp_path / "Mail"
+    msgs = root / "V10/acct/INBOX.mbox/Data/Messages"
+    msgs.mkdir(parents=True)
+    _write_emlx(msgs / "1.emlx", "<a@x>", "first text")
+    fts = tmp_path / "mail_fts.sqlite"
+    with sqlite3.connect(fts) as conn:
+        conn.executescript(
+            "CREATE VIRTUAL TABLE bodies USING fts5(message_id UNINDEXED, body);"
+            "CREATE TABLE indexed_files"
+            "(path TEXT PRIMARY KEY, mtime INTEGER, size INTEGER);"
+            "INSERT INTO bodies VALUES ('<a@x>', 'first text');"
+            "INSERT INTO bodies VALUES ('<old@x>', 'text of a file that is gone');"
+        )
+        st = (msgs / "1.emlx").stat()
+        conn.execute(
+            "INSERT INTO indexed_files VALUES (?,?,?)",
+            (str(msgs / "1.emlx"), int(st.st_mtime), st.st_size),
+        )
+    res = mail_index.build_body_index(mail_root=root, fts_db=fts, max_bytes=10**9)
+    with sqlite3.connect(fts) as conn:
+        left = [r[0] for r in conn.execute("SELECT message_id FROM bodies")]
+    assert res["indexed"] == 1 and left == ["<a@x>"]
+
+
 def test_build_body_index_resumes(tmp_path):
     root = tmp_path / "Mail"
     msgs = root / "V10/M"

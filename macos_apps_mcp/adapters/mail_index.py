@@ -1651,12 +1651,20 @@ def _fts_connect(fts_db: Path) -> sqlite3.Connection:
     # contention wait instead of erroring. Safe: this is OUR sidecar, never Mail's data.
     conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("PRAGMA journal_mode=WAL")
+    # A removed body must not stay in the file's free pages (see _prune).
+    conn.execute("PRAGMA secure_delete=ON")
     conn.executescript(
         "CREATE VIRTUAL TABLE IF NOT EXISTS bodies"
         " USING fts5(message_id UNINDEXED, body);"
         "CREATE TABLE IF NOT EXISTS indexed_files"
-        "(path TEXT PRIMARY KEY, mtime INTEGER, size INTEGER);"
+        "(path TEXT PRIMARY KEY, mtime INTEGER, size INTEGER, message_id TEXT);"
     )
+    # An index made before the prune has no message_id column: add it. Its rows hold
+    # NULL there, so the next build reads each file again, once.
+    if "message_id" not in {
+        r[1] for r in conn.execute("PRAGMA table_info(indexed_files)")
+    }:
+        conn.execute("ALTER TABLE indexed_files ADD COLUMN message_id TEXT")
     return conn
 
 
@@ -1694,6 +1702,22 @@ def _clear(conn: sqlite3.Connection) -> None:
         raise
 
 
+def _prune(conn: sqlite3.Connection, present: set[str]) -> None:
+    """Remove the text of each message whose file left Mail's store: a mail deleted in
+    Mail must not stay readable in this sidecar. A moved message keeps its text (its
+    new path holds the same Message-ID). Call only after a pass over every file."""
+    gone = [
+        (p,)
+        for (p,) in conn.execute("SELECT path FROM indexed_files")
+        if p not in present
+    ]
+    conn.executemany("DELETE FROM indexed_files WHERE path = ?", gone)
+    conn.execute(
+        "DELETE FROM bodies WHERE message_id NOT IN"
+        " (SELECT message_id FROM indexed_files WHERE message_id IS NOT NULL)"
+    )
+
+
 def build_body_index(
     *,
     mail_root: Path,
@@ -1726,6 +1750,9 @@ def build_body_index(
     A partial that later fills in is re-indexed for free: ``indexed_files`` is keyed by
     PATH, so ``1234.partial.emlx`` → ``1234.emlx`` is a new key, and the ``DELETE FROM
     bodies WHERE message_id`` before each insert keeps that from double-counting.
+
+    A pass that reaches every file also removes the text of each message whose file is
+    gone (``_prune``): the sidecar keeps no body that Mail no longer holds.
     """
     if max_bytes is None:
         max_bytes = fts_max_bytes()
@@ -1757,9 +1784,13 @@ def _build_body_index_locked(
             _clear(conn)
         seen = {
             r[0]: (r[1], r[2])
-            for r in conn.execute("SELECT path, mtime, size FROM indexed_files")
+            for r in conn.execute(
+                "SELECT path, mtime, size FROM indexed_files"
+                " WHERE message_id IS NOT NULL"
+            )
         }
-        for f in sorted(mail_root.rglob("*.emlx")):
+        files = sorted(mail_root.rglob("*.emlx"))
+        for f in files:
             total += 1
             key = str(f)
             try:
@@ -1777,8 +1808,8 @@ def _build_body_index_locked(
             if parsed is None:
                 # record so a re-run doesn't reparse an unindexable file
                 conn.execute(
-                    "INSERT OR REPLACE INTO indexed_files VALUES (?,?,?)",
-                    (key, int(st.st_mtime), st.st_size),
+                    "INSERT OR REPLACE INTO indexed_files VALUES (?,?,?,?)",
+                    (key, int(st.st_mtime), st.st_size, ""),
                 )
                 skipped += 1
             else:
@@ -1788,8 +1819,8 @@ def _build_body_index_locked(
                     "INSERT INTO bodies (message_id, body) VALUES (?, ?)", (mid, body)
                 )
                 conn.execute(
-                    "INSERT OR REPLACE INTO indexed_files VALUES (?,?,?)",
-                    (key, int(st.st_mtime), st.st_size),
+                    "INSERT OR REPLACE INTO indexed_files VALUES (?,?,?,?)",
+                    (key, int(st.st_mtime), st.st_size, mid),
                 )
                 conn.commit()
                 indexed += 1
@@ -1800,6 +1831,10 @@ def _build_body_index_locked(
             if _used_bytes(conn) >= max_bytes:
                 capped = True
                 break
+        # shortcut: a capped pass did not reach every file, so it does not prune;
+        # prune there too once the cap is hit in real use.
+        if not capped:
+            _prune(conn, {str(f) for f in files})
     finally:
         try:
             conn.commit()

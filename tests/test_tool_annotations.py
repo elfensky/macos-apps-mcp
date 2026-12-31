@@ -73,6 +73,23 @@ def test_run_shortcut_carries_open_world_hint():
     assert registry.TOOLS["run_shortcut"].annotations["openWorldHint"] is True
 
 
+def test_safari_open_is_an_outbound_tool():
+    # A URL carries data off this machine, so safari_open is in the send tier: absent
+    # unless MACOS_APPS_ALLOW_SEND names `safari`, openWorldHint set, dry_run on by
+    # default. Read the record directly (every record, registered or not, GATE-07/D-01).
+    record = registry.TOOLS["safari_open"]
+    assert record.tier == "send" and record.adapter == "safari"
+    assert record.annotations["openWorldHint"] is True
+    assert inspect.signature(record.fn).parameters["dry_run"].default is True
+    assert ("safari_open" in {t.name for t in _tools()}) is tiers.allow_send("safari")
+
+
+def test_safari_open_dry_run_makes_no_native_call():
+    # tests/conftest.py refuses the real osascript seam, so a native call fails here.
+    out = srv.safari_open("example.com")
+    assert out["summary"] == "would open https://example.com"
+
+
 def test_permission_map_matches_registered_tools():
     # a new tool that isn't classified here (read/write + permission) fails loudly.
     # Robust to MACOS_APPS_READ_ONLY=1 (writes unregistered): only unclassified tools

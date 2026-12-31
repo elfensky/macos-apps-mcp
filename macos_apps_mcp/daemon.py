@@ -29,6 +29,7 @@ from mcp.types import CONNECTION_CLOSED, Implementation
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from starlette.responses import JSONResponse
 
+from . import tiers
 from .audit import SHIM_ID_HEADER
 from .text import sanitize_line
 
@@ -249,6 +250,30 @@ class _InterruptedToolWarning(Middleware):
             raise
 
 
+class _ReadOnlyShim(Middleware):
+    """Hold MACOS_APPS_READ_ONLY in the shim. A client config's "env" object reaches
+    only this process, never the launchd daemon (#130), so the daemon's own gate cannot
+    see it. Serve the daemon's read tier only, by its readOnlyHint; a tool with no hint
+    counts as a write."""
+
+    @staticmethod
+    def _read(tool) -> bool:
+        return bool(tool.annotations and tool.annotations.read_only_hint)
+
+    async def on_list_tools(self, context, call_next):
+        return [t for t in await call_next(context) if self._read(t)]
+
+    async def on_call_tool(self, context, call_next):
+        name = context.message.name
+        tool = await context.fastmcp_context.fastmcp.get_tool(name)
+        if tool is None or not self._read(tool):
+            raise ToolError(
+                f"{name} is not served: MACOS_APPS_READ_ONLY is set for this client, "
+                "so only read tools are available"
+            )
+        return await call_next(context)
+
+
 _restart_armed = (
     False  # one watchdog per process: a second restart only repeats the first
 )
@@ -301,8 +326,10 @@ def serve() -> None:
         # setting it here is for embedders/tests only, not the gate itself.
         "daemon"
     )
+    from . import audit, registry
     from .server import mcp  # late: importing server pulls the adapter tree
 
+    audit.gate_record(registry.outbound_status()["registered"])
     global dashboard_state
     add_identity_route(mcp)
     path = socket_path()
@@ -430,7 +457,10 @@ def build_shim(path: Path) -> FastMCPProxy:
         client_factory=_shim_client_factory(transport),
         # One upstream: failed discovery must not become an empty catalogue.
         provider_error_strategy="raise",
-        middleware=[_InterruptedToolWarning()],
+        middleware=[
+            *([_ReadOnlyShim()] if tiers.read_only() else []),
+            _InterruptedToolWarning(),
+        ],
     )
 
 

@@ -89,7 +89,7 @@ def serve_probe(root: Path, generation: str | None = None) -> None:
         await ctx.info("large response")
         return "x" * (2 * 1024 * 1024)
 
-    @app.tool
+    @app.tool(annotations={"readOnlyHint": True})
     async def accept_text(text: str) -> int:
         record("accept_text")
         return len(text)

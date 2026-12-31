@@ -531,10 +531,12 @@ def _hydrate_body(body: str) -> str:
         return f"[not hydrated: {e}]"
 
 
-# get-by-id body: join the note to its ZICNOTEDATA row for the gzip+protobuf blob.
+# get-by-id body: the gzip+protobuf blob of each LISTED note. Same filters as the list
+# (_FROM): a note in Recently Deleted, a purged one or a folderless remnant gets no row.
 _BODY_SQL = (
-    "SELECT o.Z_PK, d.ZDATA FROM ZICCLOUDSYNCINGOBJECT o "
-    "JOIN ZICNOTEDATA d ON o.ZNOTEDATA = d.Z_PK WHERE o.Z_PK IN ({placeholders})"
+    "SELECT o.Z_PK, (SELECT d.ZDATA FROM ZICNOTEDATA d WHERE d.Z_PK = o.ZNOTEDATA) "
+    + _FROM
+    + " AND o.Z_PK IN ({placeholders})"
 )
 
 
@@ -789,19 +791,22 @@ class NotesAdapter:
                 if i.startswith(prefix) and (pk := _pk_from_id(i)) is not None
             }
             hydrated: dict[str, str] = {}
+            hidden = set(pk_to_id.values())  # this store's ids that the list hides
             if pk_to_id:
                 ph = ",".join("?" for _ in pk_to_id)
                 rows = conn.execute(
                     _BODY_SQL.format(placeholders=ph), tuple(pk_to_id)
                 ).fetchall()
                 for zpk, zdata in rows:
-                    body = _decode_note_data(zdata)
+                    hidden.discard(pk_to_id[zpk])
+                    body = _decode_note_data(zdata) if zdata is not None else None
                     if body is not None:
                         hydrated[pk_to_id[zpk]] = _hydrate_body(body)
             # gap-fill what sqlite couldn't decode via AppleScript. BEST-EFFORT: if the
             # gap-fill raises (e.g. Automation not granted), keep the bodies sqlite
             # already decoded rather than failing the whole batch (#60 review).
-            rest = [i for i in ids if i not in hydrated]
+            # A hidden note stays out of the gap-fill too: `note id` resolves it.
+            rest = [i for i in ids if i not in hydrated and i not in hidden]
             if rest:
                 with contextlib.suppress(NativeError):
                     for rec in self._applescript_bodies(rest):

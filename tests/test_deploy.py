@@ -2,6 +2,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -830,6 +831,15 @@ def test_allow_send_round_trip(tmp_path, monkeypatch, capsys):
     deploy.allow_send(["off"])
     assert "outbound: off" in capsys.readouterr().out
     assert deploy.allow_send_file() == ""
+
+
+def test_allow_send_writes_a_private_gate_file(tmp_path, monkeypatch, capsys):
+    gate = tmp_path / "state" / "allow_send"
+    monkeypatch.setattr(deploy, "_ALLOW_SEND_FILE", gate)
+    monkeypatch.setattr(deploy, "_kickstart", lambda: _Kick(0, ""))
+    deploy.allow_send(["mail"])
+    assert gate.read_text() == "mail"
+    assert stat.S_IMODE(gate.stat().st_mode) == 0o600
 
 
 class _Kick:

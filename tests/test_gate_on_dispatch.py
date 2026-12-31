@@ -56,8 +56,11 @@ def test_gate_on_registers_the_three_send_tools():
 def test_send_mail_forwards_every_argument_to_the_adapter(monkeypatch):
     calls = {}
 
-    def record(to, subject, body, *, cc, bcc, html, from_address, draft_id, dry_run):
+    def record(
+        to, subject, body, *, cc, bcc, html, from_address, draft_id, dry_run, confirm
+    ):
         calls.update(
+            confirm=confirm,
             to=to,
             subject=subject,
             body=body,
@@ -91,14 +94,17 @@ def test_send_mail_forwards_every_argument_to_the_adapter(monkeypatch):
         "from_address": "from@example.com",
         "draft_id": "",
         "dry_run": False,
+        # The tool ALWAYS passes a string, so the adapter checks it against a preview.
+        "confirm": "",
     }
 
 
 def test_reply_all_forwards_every_argument_to_the_adapter(monkeypatch):
     calls = {}
 
-    def record(message_id, mailbox, body, include_quote, *, dry_run):
+    def record(message_id, mailbox, body, include_quote, *, dry_run, confirm):
         calls.update(
+            confirm=confirm,
             message_id=message_id,
             mailbox=mailbox,
             body=body,
@@ -123,14 +129,21 @@ def test_reply_all_forwards_every_argument_to_the_adapter(monkeypatch):
         "body": "REPLY-BODY-VALUE",
         "include_quote": False,
         "dry_run": False,
+        "confirm": "",
     }
 
 
 def test_forward_mail_forwards_every_argument_to_the_adapter(monkeypatch):
     calls = {}
 
-    def record(message_id, mailbox, to, *, dry_run):
-        calls.update(message_id=message_id, mailbox=mailbox, to=to, dry_run=dry_run)
+    def record(message_id, mailbox, to, *, dry_run, confirm):
+        calls.update(
+            message_id=message_id,
+            mailbox=mailbox,
+            to=to,
+            dry_run=dry_run,
+            confirm=confirm,
+        )
         return {"sent": True}
 
     monkeypatch.setattr(srv._mail, "forward", record)
@@ -142,4 +155,5 @@ def test_forward_mail_forwards_every_argument_to_the_adapter(monkeypatch):
         "mailbox": "imap://UUID/Leasing",  # #146: verbatim, see reply_all above
         "to": "to2@example.com",
         "dry_run": False,
+        "confirm": "",
     }

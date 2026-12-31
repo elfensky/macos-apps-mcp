@@ -650,14 +650,14 @@ def test_safari_open_dispatches(monkeypatch):
         def __init__(self):
             self.calls = []
 
-        def open_url(self, url):
-            self.calls.append(url)
+        def open_url(self, url, *, dry_run):
+            self.calls.append((url, dry_run))
             return Pointer(id=url, summary=f"opened {url}", deeplink=url)
 
     fake = _FakeSafari()
     monkeypatch.setattr(srv, "_safari", fake)
     out = srv.safari_open("example.com")
-    assert fake.calls == ["example.com"]
+    assert fake.calls == [("example.com", True)]  # dry_run defaults ON
     assert out == {
         "id": "example.com",
         "summary": "opened example.com",

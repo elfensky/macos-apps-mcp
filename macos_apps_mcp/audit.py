@@ -110,6 +110,25 @@ def audit_write(record: dict) -> bool:
     return True
 
 
+def gate_record(outbound: list[str]) -> bool:
+    """Record the outbound gate that a daemon start registered. A change of the gate
+    file (``deploy.allow_send``) takes effect at the next start, so the audit log shows
+    each change."""
+    return audit_write(
+        {
+            "ts": datetime.now().isoformat(timespec="seconds"),
+            "tool": "daemon",
+            "op": "gate",
+            "args": {"outbound": outbound},
+            "dry_run": False,
+            "caller": "daemon",
+            "target_id": None,
+            "before": None,
+            "after": None,
+        }
+    )
+
+
 def _instant(ts) -> datetime | None:
     """Parse an ISO datetime string into an aware instant; a naive value is taken as
     LOCAL time (the only form ``audit_write`` writes). None when unparseable."""

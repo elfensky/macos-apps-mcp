@@ -411,6 +411,33 @@ def test_send_dry_run_with_unowned_from_address_makes_no_native_call(monkeypatch
     assert out["would_send"]["from"] == "nobody@elsewhere.example"
 
 
+def test_a_tool_send_commits_only_what_a_preview_showed(monkeypatch):
+    """A commit carries the `confirm` value of a preview of the SAME content. A missing
+    or foreign value, or changed content, is refused before any native call."""
+    seen = []
+
+    def fake(script, *argv, **_):
+        seen.append(script)
+        return "0" if script is mail_outgoing._OUTBOX_COUNT else "sent"
+
+    _patch_run(monkeypatch, fake)
+    monkeypatch.setattr(
+        runtime, "body_file", lambda text: nullcontext("/tmp/fake-body")
+    )
+    adapter = mail.MailAdapter()
+    confirm = adapter.send("a@b.com", "Hi", "body")["confirm"]
+    for args, value in (
+        (("a@b.com", "Hi", "body"), ""),  # no preview at all
+        (("other@b.com", "Hi", "body"), confirm),  # another recipient
+        (("a@b.com", "Hi", "another body"), confirm),  # another text
+    ):
+        with pytest.raises(ValueError, match="matches no preview"):
+            adapter.send(*args, dry_run=False, confirm=value)
+    assert seen == []
+    out = adapter.send("a@b.com", "Hi", "body", dry_run=False, confirm=confirm)
+    assert out["sent"] is True and mail_outgoing._SEND in seen
+
+
 def test_send_blank_from_address_is_treated_as_omitted(monkeypatch):
     """A blank from_address means omitted: no ownership read, argv item 4 is empty."""
     seen = {}
